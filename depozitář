@@ -1,0 +1,10 @@
+strategymind/
+├── index.html
+├── style.css
+├── script.js
+├── assets/
+│   └── logo.png
+└── modules/
+    ├── ai.js
+    ├── investice.js
+    ├── kalkulacka.js
