@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <title>StrategyMind</title>
+    <link rel="icon" href="favicon.icody { font-family: Arial, sans-serif; background-color: #f4f4f4; margin: 40px; }
+        h1 { text-align: center; color: #333; }
+        form { background: white; padding: 20px; border-radius: 8px; max-width: 600px; margin: auto; box-shadow: 0 0 10px rgba(0,0,0,0.1); }
+        label { display: block; margin-top: 15px; font-weight: bold; }
+        select, input[type="text"] { width: 100%; padding: 8px; margin-top: 5px; border-radius: 4px; border: 1px solid #ccc; }
+        button { margin-top: 20px; padding: 10px 20px; background-color: #0078D7; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        #ai-output { margin-top: 30px; background-color: #e8f0fe; padding: 20px; border-radius: 8px; max-width: 600px; margin: 30px auto; display: none; }
+    </style>
+</head>
+<body>
+    <h1>StrategyMind – AI Doporučení</h1>
+    <form id="recommendation-form">
+        <label for="field">Obor zájmu:</label>
+        <select id="field" name="field">
+            <option value="technologie">Technologie</option>
+            <option value="nemovitosti">Nemovitosti</option>
+            <option value="e-commerce">E-commerce</option>
+            <option value="služby">Služby</option>
+            <option value="zdraví">Zdraví</option>
+        </select>
+
+        <label for="goal">Investiční cíl:</label>
+        <select id="goal" name="goal">
+            <option value="růst">Růst kapitálu</option>
+            <option value="příjem">Pravidelný příjem</option>
+            <option value="diverzifikace">Diverzifikace portfolia</option>
+        </select>
+
+        <label for="risk">Rizikový profil:</label>
+        <select id="risk" name="risk">
+            <option value="nízký">Nízký</option>
+            <option value="střední">Střední</option>
+            <option value="vysoký">Vysoký</option>
+        </select>
+
+        <label for="horizon">Časový horizont:</label>
+        <select id="horizon" name="horizon">
+            <option value="krátkodobý">Krátkodobý (do 1 roku)</option>
+            <option value="střednědobý">Střednědobý (1–3 roky)</option>
+            <option value="dlouhodobý">Dlouhodobý (3+ let)</option>
+        </select>
+
+        <label for="location">Lokalita:</label>
+        <input type="text" id="location" name="location" placeholder="Např. Praha, Brno, Ostrava">
+
+        <button type="submit">Získat AI Doporučení</button>
+    </form>
+
+    <div id="ai-output">
+        <h2>AI Doporučení</h2>
+        <p>Zde se zobrazí doporučení na základě vašich odpovědí.</p>
+    </div>
+
+    <script>
+        document.getElementById("recommendation-form").addEventListener("submit", function(e) {
+            e.preventDefault();
+            document.getElementById("ai-output").style.display = "block";
+        });
+    </script>
+</body>
+</html>
