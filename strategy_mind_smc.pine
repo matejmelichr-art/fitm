@@ -1,0 +1,1590 @@
+//@version=6
+indicator("StrategyMind SMC v5 (A+ Only: Liquidity→Displacement→CHoCH→POI)", overlay=true,
+     max_labels_count=500, max_lines_count=300, max_boxes_count=300)
+
+//========================
+// INPUTS
+//========================
+groupCore = "Core"
+pivotLenExternal = input.int(3,  "Swing pivot length (external)", minval=2, maxval=10, group=groupCore)
+internalLen = input.int(2,  "Internal pivot length (CHoCH)", minval=1, maxval=6, group=groupCore)
+biasTf      = input.timeframe("60", "HTF bias timeframe (BOS)", group=groupCore)
+biasPivot   = input.int(2, "HTF pivot length", minval=1, maxval=6, group=groupCore)
+
+groupStruct = "Structure Filters"
+minPivotAtrMult = input.float(0.30, "Min pivot move (ATR mult)", step=0.05, group=groupStruct)
+minPivotTicks   = input.int(0, "Min pivot move (ticks)", minval=0, group=groupStruct)
+minPivotBars    = input.int(3, "Min bars between pivots", minval=1, group=groupStruct)
+requirePivotCloseConfirm = input.bool(true, "Confirm pivot with close", group=groupStruct)
+minBosAtrMult   = input.float(0.20, "Min BOS distance (ATR mult)", step=0.05, group=groupStruct)
+rangeBosAtrMult = input.float(0.60, "Range BOS distance (ATR mult)", step=0.05, group=groupStruct)
+minBosBars      = input.int(5, "Min bars between BOS labels", minval=1, group=groupStruct)
+minChochBars    = input.int(5, "Min bars between CHoCH", minval=1, group=groupStruct)
+hideStructureInRange = input.bool(true, "Hide structure in range", group=groupStruct)
+
+groupSess = "Session / Killzone"
+useSession  = input.bool(true, "Trade only in NY session", group=groupSess)
+sessionNY   = input.session("0930-1100", "NY Killzone (exchange time)", group=groupSess)
+trackNYHL   = input.bool(true, "Track NY Session High/Low", group=groupSess)
+
+
+groupLiq = "Liquidity"
+usePDHL     = input.bool(true, "Use Previous Day High/Low (PDH/PDL)", group=groupLiq)
+useWHWL     = input.bool(true, "Use Weekly High/Low (WH/WL)", group=groupLiq)
+useEQ       = input.bool(true, "Use Equal Highs/Lows (EQH/EQL)", group=groupLiq)
+eqAtrMult   = input.float(0.15, "EQ tolerance (ATR mult)", step=0.05, group=groupLiq)
+localLiqCount = input.int(3, "Local liquidity swings count", minval=1, maxval=3, group=groupLiq)
+showSweeps   = input.bool(true, "Show sweep labels (BSL/SSL)", group=groupLiq)
+maxSweepLbls = input.int(100, "Max sweep labels", minval=0, maxval=300, group=groupLiq)
+sweepAtrMult = input.float(0.10, "Min sweep size (ATR mult)", step=0.05, group=groupLiq)
+
+
+groupFilters = "Quality Filters"
+atrLen       = input.int(14, "ATR length", minval=5, maxval=50, group=groupFilters)
+minFvgAtr    = input.float(0.20, "Min FVG size (ATR mult)", step=0.05, group=groupFilters)
+dispAtrMult  = input.float(0.60, "Displacement range (ATR mult)", step=0.10, group=groupFilters)
+dispBodyPct  = input.float(0.60, "Displacement body % of candle", step=0.05, group=groupFilters)
+maxWaitBars  = input.int(30, "Max bars to wait per setup", minval=10, maxval=200, group=groupFilters)
+useVolFilter = input.bool(false, "Volatility filter (ATR above threshold)", group=groupFilters)
+volFilterMult = input.float(0.80, "Volatility min mult of ATR regime", step=0.05, group=groupFilters)
+tradeCooldownBars = input.int(15, "Trade cooldown bars", minval=0, group=groupFilters)
+
+
+groupRegime = "Market Regime"
+regimeMode = input.string("Both", "Regime mode", options=["Trend","Range","Both"], group=groupRegime)
+atrRegimeLen = input.int(50, "ATR regime length", minval=10, maxval=200, group=groupRegime)
+volLowMult   = input.float(0.80, "Volatility low mult", step=0.05, group=groupRegime)
+volHighMult  = input.float(1.20, "Volatility high mult", step=0.05, group=groupRegime)
+
+
+groupPoi = "POI Engine"
+poiMode      = input.string("BothPreferFVG", "POI selector", options=["FVG","OB","BothPreferFVG","BothPreferOB"], group=groupPoi)
+useOB        = input.bool(true, "Enable Order Block POI", group=groupPoi)
+enablePdFilter = input.bool(true, "Premium/Discount filter", group=groupPoi)
+showPremiumDiscount = input.bool(true, "Show premium/discount zones", group=groupPoi)
+fvgDeleteOnFill = input.bool(true, "Delete FVG when filled", group=groupPoi)
+
+groupOB = "Order Block"
+obMode = input.string("Single", "OB candle mode", options=["Single","Engulfing"], group=groupOB)
+obRequireSweep = input.bool(true, "OB requires sweep", group=groupOB)
+obSweepMaxBars = input.int(10, "Max bars from sweep", minval=1, group=groupOB)
+obRequireBos = input.bool(false, "OB requires BOS", group=groupOB)
+obMitigateOnTouch = input.bool(true, "Dim OB on mitigation", group=groupOB)
+showObBox = input.bool(true, "Show OB boxes", group=groupOB)
+
+
+groupInvalid = "Invalidation"
+invalidateOnPoiBreak   = input.bool(true, "Invalidate on POI break", group=groupInvalid)
+invalidateOnSweepBreak = input.bool(true, "Invalidate on sweep break", group=groupInvalid)
+
+
+groupPlan = "Plan (Entry/SL/TP)"
+showPlan     = input.bool(true, "Draw Entry/SL/TP plan", group=groupPlan)
+showRiskReward = input.bool(true, "Show risk/reward boxes", group=groupPlan)
+showPlanHistory = input.bool(true, "Show previous plans", group=groupPlan)
+maxPlanHistory = input.int(5, "Max plan history", minval=1, maxval=20, group=groupPlan)
+planHistoryBars = input.int(200, "History box length (bars)", minval=20, maxval=2000, group=groupPlan)
+entryMode = input.string("Market", "Entry mode", options=["Market","Limit Mid","Limit Aggressive"], group=groupPlan)
+entryStrict = input.bool(false, "Entry requires close beyond POI edge", group=groupPlan)
+slMode = input.string("Sweep", "Stop-loss mode", options=["Sweep","POI","Swing","ATR"], group=groupPlan)
+bufferMode = input.string("ATR", "SL buffer mode", options=["ATR","Ticks"], group=groupPlan)
+bufferValue = input.float(0.10, "SL buffer value (ATR mult or ticks)", step=0.05, group=groupPlan)
+tpMode = input.string("Liquidity", "TP mode", options=["Liquidity","RR","Hybrid"], group=groupPlan)
+hybridMode = input.string("TP1 Liquidity / TP2 RR", "Hybrid mode", options=["TP1 Liquidity / TP2 RR","TP1 RR / TP2 Liquidity"], group=groupPlan)
+rr1 = input.float(1.0, "TP1 RR multiple", step=0.25, group=groupPlan)
+rr2 = input.float(2.0, "TP2 RR multiple", step=0.25, group=groupPlan)
+tp1Partial = input.int(50, "TP1 partial %", minval=0, maxval=100, group=groupPlan)
+tp2Partial = input.int(50, "TP2 partial %", minval=0, maxval=100, group=groupPlan)
+rrTarget     = input.float(2.0, "TP2 RR multiple", step=0.25, group=groupPlan)
+slBufferAtr  = input.float(0.10, "SL buffer (ATR mult)", step=0.05, group=groupPlan)
+planBarsFwd  = input.int(12, "Plan boxes extend (bars)", minval=3, maxval=50, group=groupPlan)
+
+
+groupAlerts = "Alerts (to Base44)"
+enableAlerts = input.bool(false, "Enable alert() on A+/CONFIRMED", group=groupAlerts)
+engineName   = input.string("smc_setupA_v5", "Engine name", group=groupAlerts)
+minScore     = input.int(70, "Min score to alert (A+ only)", minval=0, maxval=100, group=groupAlerts)
+
+groupGrades = "Signal Grades"
+showAllGrades = input.bool(true, "Show B- to A+ labels", group=groupGrades)
+minGradeBars = input.int(6, "Min bars between grade labels", minval=0, group=groupGrades)
+scoreBminus = input.int(55, "B- min score", minval=0, maxval=100, group=groupGrades)
+scoreB = input.int(60, "B min score", minval=0, maxval=100, group=groupGrades)
+scoreBplus = input.int(65, "B+ min score", minval=0, maxval=100, group=groupGrades)
+scoreA = input.int(70, "A min score", minval=0, maxval=100, group=groupGrades)
+scoreAplus = input.int(80, "A+ min score", minval=0, maxval=100, group=groupGrades)
+
+
+groupViz = "Visualization"
+productionMode = input.bool(true, "Production mode (clean institutional)", group=groupViz)
+stylePreset = input.string("Custom", "Style preset", options=["Custom","Clean","Teaching","Full"], group=groupViz)
+minimalMode = input.bool(false, "Minimal mode (BOS/CHoCH + POI only)", group=groupViz)
+structureView = input.string("Both", "Show structure/events", options=["Both","Structure","Events"], group=groupViz)
+labelOffsetBars = input.int(0, "Event label offset (bars)", minval=0, maxval=5, group=groupViz)
+showSwings   = input.bool(false, "Show swing markers", group=groupViz)
+useSwingCircles = input.bool(true, "Swing markers: circles", group=groupViz)
+showFvgBox   = input.bool(true, "Show POI (FVG/OB) box", group=groupViz)
+extendPoi    = input.bool(true, "Extend POI box to the right", group=groupViz)
+freezePoiOnCreate = input.bool(true, "Freeze POI box on create", group=groupViz)
+poiFreezeBars     = input.int(20, "POI box freeze bars", minval=3, maxval=200, group=groupViz)
+learningMode      = input.bool(true, "Learning mode (visuals + reasons)", group=groupViz)
+ms_on      = input.bool(true,  "Learning: Show Market Structure", group=groupViz)
+ms_labels  = input.bool(true,  "Learning: HH/HL/LH/LL labels", group=groupViz)
+ms_maxLbls = input.int(150, "Learning: max structure labels", minval=0, maxval=300, group=groupViz)
+useTextLabels     = input.bool(true, "Learning: text-only labels", group=groupViz)
+showBosLbl        = input.bool(true, "Show BOS labels/lines", group=groupViz)
+maxBosLbls        = input.int(100, "Max BOS labels", minval=0, maxval=300, group=groupViz)
+maxBosLines       = input.int(100, "Max BOS lines", minval=0, maxval=300, group=groupViz)
+showInternalBos   = input.bool(false, "Show internal BOS labels", group=groupViz)
+showChochLbl      = input.bool(true, "Show CHoCH labels", group=groupViz)
+maxChochLbls      = input.int(100, "Max CHoCH labels", minval=0, maxval=300, group=groupViz)
+showReasonLbl     = input.bool(true, "Show reason label on confirmed setups", group=groupViz)
+maxReasonLbls     = input.int(50, "Max reason labels", minval=0, maxval=200, group=groupViz)
+showTrendBg       = input.bool(false, "Show trend background", group=groupViz)
+showPoiLabel      = input.bool(true, "Show POI labels (FVG/OB)", group=groupViz)
+maxPoiLbls        = input.int(80, "Max POI labels", minval=0, maxval=300, group=groupViz)
+projectionBars    = input.int(50, "Projected zones extend (bars)", minval=10, maxval=200, group=groupViz)
+
+groupInduce = "Inducement"
+inducementAtrMult = input.float(0.40, "Min wick size (ATR mult)", step=0.05, group=groupInduce)
+inducementCooldownBars = input.int(5, "Cooldown bars", minval=1, group=groupInduce)
+
+// Debug
+
+groupDebug = "Debug"
+debugHUD      = input.bool(true,  "Show Debug HUD", group=groupDebug)
+debugReasons  = input.bool(true,  "Show Reasons/Score on labels", group=groupDebug)
+
+//========================
+// VARIABLES (declare once)
+//========================
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+var float prevSwingHigh = na
+var float prevSwingLow  = na
+var float prevPH = na
+var float prevPL = na
+var int lastMsHighTime = na
+var int lastMsLowTime = na
+var int lastMsHighBar = na
+var int lastMsLowBar = na
+var float lastExtHigh = na
+var float lastExtLow = na
+var float prevExtHigh = na
+var float prevExtLow = na
+var int lastExtHighTime = na
+var int lastExtLowTime = na
+var int lastExtHighBar = na
+var int lastExtLowBar = na
+var float lastExtHL = na
+var float lastExtLH = na
+var int lastExtHLTime = na
+var int lastExtLHTime = na
+var float protectedLow = na
+var float protectedHigh = na
+var float weakHigh = na
+var float weakLow = na
+var float strongHigh = na
+var float strongLow = na
+var float lastWeakHighLabel = na
+var float lastWeakLowLabel = na
+var float lastStrongHighLabel = na
+var float lastStrongLowLabel = na
+var float lastIntHi     = na
+var float lastIntLo     = na
+var int lastIntHiTime   = na
+var int lastIntLoTime   = na
+var int extTrend = 0
+var int trendState = 0
+
+var label[] msLbls = array.new_label()
+var label[] chochLbls  = array.new_label()
+var label[] reasonLbls = array.new_label()
+var label[] bosLbls = array.new_label()
+var label[] sweepLbls = array.new_label()
+var label[] inducementLbls = array.new_label()
+var label[] poiLbls = array.new_label()
+var label[] prodLbls = array.new_label()
+var label[] planLbls = array.new_label()
+
+var line[] bosLines = array.new_line()
+var line[] chochLines = array.new_line()
+var line[] planLines = array.new_line()
+var box[] zoneBoxes = array.new_box()
+var box[] projectedBoxes = array.new_box()
+var box[] planBoxes = array.new_box()
+
+var float htfLastHigh = na
+var float htfLastLow  = na
+var int htfDir = 0 // 1 bull, -1 bear, 0 neutral
+
+var float nyHigh = na
+var float nyLow  = na
+var float eqh = na
+var float eql = na
+
+var float sweepLow  = na
+var float sweepHigh = na
+
+var box   poiBoxL  = na
+var float poiLowL  = na
+var float poiHighL = na
+var bool  poiMitL  = false
+var bool  poiFrozenL = false
+var string poiTypeL = ""
+var bool  poiLabelPendingL = false
+
+var box   poiBoxS  = na
+var float poiLowS  = na
+var float poiHighS = na
+var bool  poiMitS  = false
+var bool  poiFrozenS = false
+var string poiTypeS = ""
+var bool  poiLabelPendingS = false
+
+var line chochLineL = na
+var line chochLineS = na
+
+var box riskBoxL   = na
+var box rewardBoxL = na
+var box riskBoxS   = na
+var box rewardBoxS = na
+
+var table hudT = table.new(position.top_right, 1, 1)
+var string hudTxt = ""
+
+var int stateL = 0
+var int stateS = 0
+var int ageL = 0
+var int ageS = 0
+
+var string liqTypeL = ""
+var string liqTypeS = ""
+
+var float obLowL = na
+var float obHighL = na
+var float obLowS = na
+var float obHighS = na
+var int obBarL = na
+var int obBarS = na
+var bool obValidL = false
+var bool obValidS = false
+var bool obMitL = false
+var bool obMitS = false
+var box obBoxL = na
+var box obBoxS = na
+var int lastSweepLBar = na
+var int lastSweepSBar = na
+
+var float localHigh1 = na
+var float localHigh2 = na
+var float localHigh3 = na
+var float localLow1 = na
+var float localLow2 = na
+var float localLow3 = na
+
+var box premiumBox = na
+var box discountBox = na
+var float pdHigh = na
+var float pdLow = na
+var int pdHighTime = na
+var int pdLowTime = na
+var int lastInduceBar = na
+var float lastBosPrice = na
+var int lastBosBar = na
+var int lastGradeBar = na
+var string volState = "NORMAL"
+var float lastBosLevel = na
+var float lastChochLevel = na
+var int lastChochBar = na
+var float strongHigh = na
+var float strongLow = na
+var float legHigh = na
+var float legLow = na
+var int legDir = 0
+var float lastEqhLevel = na
+var float lastEqlLevel = na
+var int lastTradeBar = na
+
+//========================
+// STYLE
+//========================
+bullPoiBg    = color.new(color.teal, 70)
+bearPoiBg    = color.new(color.orange, 70)
+bullPoiBd    = color.new(color.teal, 30)
+bearPoiBd    = color.new(color.orange, 30)
+bullPoiBgMit = color.new(color.teal, 80)
+bearPoiBgMit = color.new(color.orange, 80)
+bullPoiBdMit = color.new(color.teal, 65)
+bearPoiBdMit = color.new(color.orange, 65)
+
+bullStruct = color.new(color.teal, 0)
+bearStruct = color.new(color.maroon, 0)
+bullEvent = color.new(color.lime, 0)
+bearEvent = color.new(color.red, 0)
+bullBosLine = color.new(bullStruct, 65)
+bearBosLine = color.new(bearStruct, 65)
+bullChochLine = color.new(bullEvent, 0)
+bearChochLine = color.new(bearEvent, 0)
+sweepBull = color.new(color.aqua, 0)
+sweepBear = color.new(color.yellow, 0)
+mutedText = color.new(color.gray, 0)
+gradeAplus = color.new(color.lime, 0)
+gradeA = color.new(color.green, 0)
+gradeBplus = color.new(color.teal, 0)
+gradeB = color.new(color.yellow, 0)
+gradeBminus = color.new(color.orange, 0)
+
+effLearningMode = learningMode and not productionMode
+effMinimalMode = minimalMode or stylePreset == "Clean" or productionMode
+effStructureView = stylePreset == "Clean" ? "Events" : stylePreset == "Full" ? "Both" : structureView
+effShowSwings = productionMode ? false : stylePreset == "Clean" ? false : stylePreset == "Teaching" ? true : showSwings
+effShowInternalBos = productionMode ? false : stylePreset == "Clean" ? false : stylePreset == "Teaching" ? true : showInternalBos
+effShowPoiLabel = productionMode ? false : stylePreset == "Clean" ? false : stylePreset == "Teaching" ? true : showPoiLabel
+effShowSweeps = productionMode ? false : stylePreset == "Clean" ? false : stylePreset == "Teaching" ? true : showSweeps
+effShowBosLbl = productionMode ? false : stylePreset == "Clean" ? false : showBosLbl
+effShowChochLbl = productionMode ? false : stylePreset == "Clean" ? true : showChochLbl
+effShowBosLines = productionMode ? true : showBosLbl
+effShowChochLines = productionMode ? true : showChochLbl
+effShowReasonLbl = productionMode ? false : stylePreset == "Clean" ? false : showReasonLbl
+effShowFvgBox = productionMode ? true : stylePreset == "Clean" ? true : showFvgBox
+effShowObBox = productionMode ? true : stylePreset == "Clean" ? true : showObBox
+effShowPlan = productionMode ? true : stylePreset == "Clean" ? false : showPlan
+effMinBosAtrMult = stylePreset == "Clean" ? math.max(minBosAtrMult, 0.30) : minBosAtrMult
+effMinBosBars = stylePreset == "Clean" ? math.max(minBosBars, 10) : minBosBars
+
+//========================
+// HELPERS
+//========================
+f_inSession() =>
+    useSession ? not na(time(timeframe.period, sessionNY)) : true
+
+f_mid(a, b) =>
+    (a + b) / 2.0
+
+f_delBox(box b) =>
+    if not na(b)
+        box.delete(b)
+    box(na)
+
+f_delLine(line l) =>
+    if not na(l)
+        line.delete(l)
+    line(na)
+
+f_stateTxt(st) =>
+    string t = "DONE"
+    if st == 0
+        t := "WAIT_SWEEP"
+    else if st == 1
+        t := "WAIT_DISP"
+    else if st == 2
+        t := "WAIT_CHOCH"
+    else if st == 3
+        t := "WAIT_POI"
+    else if st == 4
+        t := "WAIT_RETEST"
+    t
+
+f_barMs() =>
+    nz(time - time[1], 0)
+
+f_shiftTime(_t, _bars) =>
+    _t + f_barMs() * _bars
+
+f_eventSize() =>
+    stylePreset == "Teaching" ? size.small : size.tiny
+
+f_labelOffsetBars() =>
+    base = stylePreset == "Clean" ? math.max(labelOffsetBars, 1) : labelOffsetBars
+    extra = (trendState == 0 ? 1 : 0) + (volState == "LOW" ? 1 : 0)
+    math.min(base + extra, 5)
+
+f_gradeText(_score) =>
+    string g = "B-"
+    if _score >= scoreAplus
+        g := "A+"
+    else if _score >= scoreA
+        g := "A"
+    else if _score >= scoreBplus
+        g := "B+"
+    else if _score >= scoreB
+        g := "B"
+    g
+
+f_gradeColor(_score) =>
+    color c = gradeBminus
+    if _score >= scoreAplus
+        c := gradeAplus
+    else if _score >= scoreA
+        c := gradeA
+    else if _score >= scoreBplus
+        c := gradeBplus
+    else if _score >= scoreB
+        c := gradeB
+    c
+
+f_pushLabel(_arr, _max, _lbl) =>
+    if _max > 0
+        array.push(_arr, _lbl)
+        if array.size(_arr) > _max
+            old = array.shift(_arr)
+            label.delete(old)
+
+f_pushLine(_arr, _max, _line) =>
+    if _max > 0
+        array.push(_arr, _line)
+        if array.size(_arr) > _max
+            old = array.shift(_arr)
+            line.delete(old)
+
+f_pushBox(_arr, _max, _box) =>
+    if _max > 0
+        array.push(_arr, _box)
+        if array.size(_arr) > _max
+            old = array.shift(_arr)
+            box.delete(old)
+
+f_clearBoxes(_arr) =>
+    while array.size(_arr) > 0
+        old = array.shift(_arr)
+        box.delete(old)
+
+f_clearLines(_arr) =>
+    while array.size(_arr) > 0
+        old = array.shift(_arr)
+        line.delete(old)
+
+f_clearLabels(_arr) =>
+    while array.size(_arr) > 0
+        old = array.shift(_arr)
+        label.delete(old)
+
+f_msLabel(_t, _price, _txt, _isHigh) =>
+    showStructure = effStructureView != "Events"
+    rangeOk = not hideStructureInRange or trendState != 0
+    effMax = effMinimalMode ? math.min(ms_maxLbls, 50) : ms_maxLbls
+    if effLearningMode and ms_on and ms_labels and effMax > 0 and not effMinimalMode and showStructure and rangeOk
+        lblBg = useTextLabels ? color.new(color.white, 100) : (_isHigh ? color.new(color.red, 0) : color.new(color.green, 0))
+        lblColor = _isHigh ? bearStruct : bullStruct
+        lbl = label.new(
+            _t, _price, _txt,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            style = _isHigh ? label.style_label_down : label.style_label_up,
+            color = lblBg,
+            textcolor = lblColor,
+            size = size.tiny
+        )
+        f_pushLabel(msLbls, effMax, lbl)
+
+f_addChochLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = effMinimalMode ? math.min(maxChochLbls, 20) : math.min(maxChochLbls, 80)
+    if effLearningMode and effShowChochLbl and effMax > 0 and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : (_isBull ? bullEvent : bearEvent)
+        lblColor = _isBull ? bullEvent : bearEvent
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = label.style_label_right,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(chochLbls, effMax, lbl)
+
+f_addBosLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = effMinimalMode ? math.min(maxBosLbls, 30) : math.min(maxBosLbls, 80)
+    if effLearningMode and effShowBosLbl and effMax > 0 and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : (_isBull ? bullStruct : bearStruct)
+        lblColor = _isBull ? bullStruct : bearStruct
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = label.style_label_right,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(bosLbls, effMax, lbl)
+
+f_addBosLine(_x1, _y, _x2, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = effMinimalMode ? math.min(maxBosLines, 8) : math.min(maxBosLines, 8)
+    if effShowBosLines and effMax > 0 and showEvents
+        lineColor = _isBull ? bullBosLine : bearBosLine
+        ln = line.new(_x1, _y, _x2, _y, xloc=xloc.bar_time, color=lineColor, style=line.style_dashed, width=1)
+        f_pushLine(bosLines, effMax, ln)
+
+f_addChochLine(_x1, _y, _x2, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = 6
+    line ln = na
+    if effShowChochLines and effMax > 0 and showEvents
+        lineColor = _isBull ? bullChochLine : bearChochLine
+        chochLn = line.new(_x1, _y, _x2, _y, xloc=xloc.bar_time, color=lineColor, style=line.style_solid, width=3)
+        f_pushLine(chochLines, effMax, chochLn)
+        chochLn
+    else
+        na
+
+f_addInternalBosLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    if effLearningMode and effShowInternalBos and not effMinimalMode and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : color.new(color.gray, 0)
+        lblColor = mutedText
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = _isBull ? label.style_label_down : label.style_label_up,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(bosLbls, maxBosLbls, lbl)
+
+f_addSweepLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = effMinimalMode ? math.min(maxSweepLbls, 30) : math.min(maxSweepLbls, 80)
+    if effShowSweeps and effMax > 0 and not effMinimalMode and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : (_isBull ? sweepBull : sweepBear)
+        lblColor = _isBull ? sweepBull : sweepBear
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = _isBull ? label.style_label_down : label.style_label_up,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(sweepLbls, effMax, lbl)
+
+f_addInducementLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    if effLearningMode and maxSweepLbls > 0 and not effMinimalMode and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : color.new(color.gray, 0)
+        lblColor = mutedText
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = _isBull ? label.style_label_down : label.style_label_up,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(inducementLbls, maxSweepLbls, lbl)
+
+f_addReasonLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = effMinimalMode ? math.min(maxReasonLbls, 20) : math.min(maxReasonLbls, 80)
+    if effLearningMode and effShowReasonLbl and effMax > 0 and not effMinimalMode and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : (_isBull ? color.new(color.green, 0) : color.new(color.red, 0))
+        lblColor = _isBull ? bullStruct : bearStruct
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = _isBull ? label.style_label_up : label.style_label_down,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(reasonLbls, effMax, lbl)
+
+f_addPoiLabel(_t, _y, _txt, _isBull) =>
+    showEvents = effStructureView != "Structure"
+    effMax = effMinimalMode ? math.min(maxPoiLbls, 30) : maxPoiLbls
+    if effShowPoiLabel and effMax > 0 and showEvents
+        lblBg = useTextLabels ? color.new(color.white, 100) : color.new(color.gray, 0)
+        lblColor = _isBull ? bullStruct : bearStruct
+        lbl = label.new(
+            f_shiftTime(_t, f_labelOffsetBars()), _y, _txt,
+            style = label.style_label_center,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = f_eventSize()
+        )
+        f_pushLabel(poiLbls, effMax, lbl)
+
+f_addProdLabel(_t, _y, _txt, _isBull) =>
+    effMax = 20
+    if productionMode and effMax > 0
+        lblBg = color.new(color.black, 100)
+        lblColor = _isBull ? bullStruct : bearStruct
+        lbl = label.new(
+            _t, _y, _txt,
+            style = label.style_label_right,
+            textcolor = lblColor,
+            color = lblBg,
+            xloc = xloc.bar_time,
+            yloc = yloc.price,
+            size = size.tiny
+        )
+        f_pushLabel(prodLbls, effMax, lbl)
+
+f_addPlanLineLabel(_price, _txt, _isBull) =>
+    if effShowPlan
+        lineColor = _isBull ? bullStruct : bearStruct
+        ln = line.new(bar_index, _price, bar_index + planBarsFwd, _price, xloc=xloc.bar_index, extend=extend.right, color=lineColor, style=line.style_solid, width=1)
+        lbl = label.new(bar_index + 1, _price, _txt, style=label.style_label_right, textcolor=lineColor, color=color.new(color.black, 100), xloc=xloc.bar_index, yloc=yloc.price, size=size.tiny)
+        f_pushLine(planLines, maxPlanHistory * 4, ln)
+        f_pushLabel(planLbls, maxPlanHistory * 4, lbl)
+
+f_addPlanBox(_top, _bottom, _isReward) =>
+    if effShowPlan and showRiskReward
+        historyBars = showPlanHistory ? planHistoryBars : planBarsFwd
+        boxColor = _isReward ? color.new(color.green, 85) : color.new(color.red, 85)
+        borderColor = _isReward ? color.new(color.green, 60) : color.new(color.red, 60)
+        b = box.new(bar_index, _top, bar_index + historyBars, _bottom, xloc=xloc.bar_index, bgcolor=boxColor, border_color=borderColor)
+        f_pushBox(planBoxes, maxPlanHistory * 2, b)
+
+f_closestAbove(_entry, _a, _b, _c) =>
+    float best = na
+    if not na(_a) and _a > _entry
+        best := _a
+    if not na(_b) and _b > _entry
+        best := na(best) ? _b : math.min(best, _b)
+    if not na(_c) and _c > _entry
+        best := na(best) ? _c : math.min(best, _c)
+    best
+
+f_farthestAbove(_entry, _a, _b, _c) =>
+    float best = na
+    if not na(_a) and _a > _entry
+        best := _a
+    if not na(_b) and _b > _entry
+        best := na(best) ? _b : math.max(best, _b)
+    if not na(_c) and _c > _entry
+        best := na(best) ? _c : math.max(best, _c)
+    best
+
+f_closestBelow(_entry, _a, _b, _c) =>
+    float best = na
+    if not na(_a) and _a < _entry
+        best := _a
+    if not na(_b) and _b < _entry
+        best := na(best) ? _b : math.max(best, _b)
+    if not na(_c) and _c < _entry
+        best := na(best) ? _c : math.max(best, _c)
+    best
+
+f_farthestBelow(_entry, _a, _b, _c) =>
+    float best = na
+    if not na(_a) and _a < _entry
+        best := _a
+    if not na(_b) and _b < _entry
+        best := na(best) ? _b : math.min(best, _b)
+    if not na(_c) and _c < _entry
+        best := na(best) ? _c : math.min(best, _c)
+    best
+
+f_drawProjectedZones(_legHigh, _legLow, _dir) =>
+    if not na(_legHigh) and not na(_legLow)
+        legRange = _legHigh - _legLow
+        if legRange > 0
+            startX = bar_index
+            endX = bar_index + projectionBars
+            if _dir == 1
+                lvl50 = _legHigh - legRange * 0.50
+                lvl62 = _legHigh - legRange * 0.62
+                lvl79 = _legHigh - legRange * 0.79
+                lvl100 = _legLow
+                box1 = box.new(startX, lvl50, endX, lvl62, xloc=xloc.bar_index, bgcolor=color.new(color.green, 80), border_color=color.new(color.green, 78))
+                box2 = box.new(startX, lvl62, endX, lvl79, xloc=xloc.bar_index, bgcolor=color.new(color.green, 82), border_color=color.new(color.green, 80))
+                box3 = box.new(startX, lvl79, endX, lvl100, xloc=xloc.bar_index, bgcolor=color.new(color.green, 84), border_color=color.new(color.green, 82))
+                f_pushBox(projectedBoxes, 6, box1)
+                f_pushBox(projectedBoxes, 6, box2)
+                f_pushBox(projectedBoxes, 6, box3)
+            else if _dir == -1
+                lvl50 = _legLow + legRange * 0.50
+                lvl62 = _legLow + legRange * 0.62
+                lvl79 = _legLow + legRange * 0.79
+                lvl100 = _legHigh
+                box1 = box.new(startX, lvl62, endX, lvl50, xloc=xloc.bar_index, bgcolor=color.new(color.red, 80), border_color=color.new(color.red, 78))
+                box2 = box.new(startX, lvl79, endX, lvl62, xloc=xloc.bar_index, bgcolor=color.new(color.red, 82), border_color=color.new(color.red, 80))
+                box3 = box.new(startX, lvl100, endX, lvl79, xloc=xloc.bar_index, bgcolor=color.new(color.red, 84), border_color=color.new(color.red, 82))
+                f_pushBox(projectedBoxes, 6, box1)
+                f_pushBox(projectedBoxes, 6, box2)
+                f_pushBox(projectedBoxes, 6, box3)
+
+//========================
+// ATR / REGIME
+//========================
+atr = ta.atr(atrLen)
+minFvgSize = atr * minFvgAtr
+eqTol = atr * eqAtrMult
+atrReg = ta.sma(atr, atrRegimeLen)
+minPivotMove = math.max(atr * minPivotAtrMult, syminfo.mintick * minPivotTicks)
+sweepMinMove = atr * sweepAtrMult
+upperWick = high - math.max(open, close)
+lowerWick = math.min(open, close) - low
+induceReady = na(lastInduceBar) or (bar_index - lastInduceBar >= inducementCooldownBars)
+
+volState := atr < atrReg * volLowMult ? "LOW" : atr > atrReg * volHighMult ? "HIGH" : "NORMAL"
+
+trendState := extTrend
+trendTxt = trendState == 1 ? "TREND_UP" : trendState == -1 ? "TREND_DOWN" : "RANGE"
+
+trendBg = extTrend == 1 ? color.new(color.green, 92) : extTrend == -1 ? color.new(color.red, 92) : na
+bgcolor(showTrendBg ? trendBg : na)
+
+//========================
+// HTF BIAS via BOS
+//========================
+htfClose = request.security(syminfo.tickerid, biasTf, close)
+htfPH = request.security(syminfo.tickerid, biasTf, ta.pivothigh(high, biasPivot, biasPivot))
+htfPL = request.security(syminfo.tickerid, biasTf, ta.pivotlow(low, biasPivot, biasPivot))
+
+if not na(htfPH)
+    htfLastHigh := htfPH
+if not na(htfPL)
+    htfLastLow := htfPL
+
+htfBullBOS = not na(htfLastHigh) and htfClose > htfLastHigh
+htfBearBOS = not na(htfLastLow)  and htfClose < htfLastLow
+if htfBullBOS
+    htfDir := 1
+if htfBearBOS
+    htfDir := -1
+
+biasTxt = htfDir == 1 ? "BULL" : htfDir == -1 ? "BEAR" : "NEUTRAL"
+
+//========================
+// LTF Swings (external)
+//========================
+bosBull = barstate.isconfirmed and not na(lastExtHigh) and close > lastExtHigh
+bosBear = barstate.isconfirmed and not na(lastExtLow) and close < lastExtLow
+bosBullEvent = bosBull and not bosBull[1]
+bosBearEvent = bosBear and not bosBear[1]
+intBosBull = barstate.isconfirmed and not na(lastIntHi) and close > lastIntHi
+intBosBear = barstate.isconfirmed and not na(lastIntLo) and close < lastIntLo
+chochLongReady = stateL == 2 and not na(lastIntHi) and close > lastIntHi
+chochShortReady = stateS == 2 and not na(lastIntLo) and close < lastIntLo
+
+if bosBullEvent
+    extTrend := 1
+    protectedLow := lastExtHL
+    weakHigh := lastExtHigh
+    if not na(lastExtHighTime)
+        bosRequiredMult = trendState == 0 ? math.max(effMinBosAtrMult, rangeBosAtrMult) : effMinBosAtrMult
+        bosDistanceOk = na(lastBosPrice) or (math.abs(lastExtHigh - lastBosPrice) >= atr * bosRequiredMult)
+        bosBarsOk = na(lastBosBar) or (bar_index - lastBosBar >= effMinBosBars)
+        bosLevelOk = na(lastBosLevel) or math.abs(lastExtHigh - lastBosLevel) >= syminfo.mintick
+        if bosDistanceOk and bosBarsOk and bosLevelOk
+            f_addBosLine(lastExtHighTime, lastExtHigh, time, true)
+            f_addBosLabel(time, lastExtHigh, "BOS", true)
+            lastBosPrice := lastExtHigh
+            lastBosBar := bar_index
+            lastBosLevel := lastExtHigh
+            legHigh := lastExtHigh
+            legLow := lastExtHL
+            legDir := 1
+            f_clearBoxes(projectedBoxes)
+            f_drawProjectedZones(legHigh, legLow, legDir)
+        pdHigh := lastExtHigh
+        pdLow := lastExtLow
+        pdHighTime := lastExtHighTime
+        pdLowTime := lastExtLowTime
+if bosBearEvent
+    extTrend := -1
+    protectedHigh := lastExtLH
+    weakLow := lastExtLow
+    if not na(lastExtLowTime)
+        bosRequiredMult = trendState == 0 ? math.max(effMinBosAtrMult, rangeBosAtrMult) : effMinBosAtrMult
+        bosDistanceOk = na(lastBosPrice) or (math.abs(lastExtLow - lastBosPrice) >= atr * bosRequiredMult)
+        bosBarsOk = na(lastBosBar) or (bar_index - lastBosBar >= effMinBosBars)
+        bosLevelOk = na(lastBosLevel) or math.abs(lastExtLow - lastBosLevel) >= syminfo.mintick
+        if bosDistanceOk and bosBarsOk and bosLevelOk
+            f_addBosLine(lastExtLowTime, lastExtLow, time, false)
+            f_addBosLabel(time, lastExtLow, "BOS", false)
+            lastBosPrice := lastExtLow
+            lastBosBar := bar_index
+            lastBosLevel := lastExtLow
+            legHigh := lastExtLH
+            legLow := lastExtLow
+            legDir := -1
+            f_clearBoxes(projectedBoxes)
+            f_drawProjectedZones(legHigh, legLow, legDir)
+        pdHigh := lastExtHigh
+        pdLow := lastExtLow
+        pdHighTime := lastExtHighTime
+        pdLowTime := lastExtLowTime
+
+bearChoch = extTrend == 1 and not na(protectedLow) and close < protectedLow
+bullChoch = extTrend == -1 and not na(protectedHigh) and close > protectedHigh
+bearChochEvent = bearChoch and not bearChoch[1]
+bullChochEvent = bullChoch and not bullChoch[1]
+
+if bearChochEvent
+    extTrend := 0
+    if not na(lastExtHLTime)
+        f_addChochLine(lastExtHLTime, protectedLow, time, false)
+    f_addChochLabel(time, protectedLow, "CHoCH", false)
+    strongHigh := protectedHigh
+    strongLow := protectedLow
+
+if bullChochEvent
+    extTrend := 0
+    if not na(lastExtLHTime)
+        f_addChochLine(lastExtLHTime, protectedHigh, time, true)
+    f_addChochLabel(time, protectedHigh, "CHoCH", true)
+    strongHigh := protectedHigh
+    strongLow := protectedLow
+
+if extTrend == 1
+    weakHigh := lastExtHigh
+    strongLow := protectedLow
+    if productionMode and not na(weakHigh) and (na(lastWeakHighLabel) or math.abs(weakHigh - lastWeakHighLabel) >= syminfo.mintick)
+        f_addProdLabel(time, weakHigh, "Weak High", false)
+        lastWeakHighLabel := weakHigh
+    if productionMode and not na(strongLow) and (na(lastStrongLowLabel) or math.abs(strongLow - lastStrongLowLabel) >= syminfo.mintick)
+        f_addProdLabel(time, strongLow, "Strong Low", true)
+        lastStrongLowLabel := strongLow
+
+if extTrend == -1
+    weakLow := lastExtLow
+    strongHigh := protectedHigh
+    if productionMode and not na(weakLow) and (na(lastWeakLowLabel) or math.abs(weakLow - lastWeakLowLabel) >= syminfo.mintick)
+        f_addProdLabel(time, weakLow, "Weak Low", true)
+        lastWeakLowLabel := weakLow
+    if productionMode and not na(strongHigh) and (na(lastStrongHighLabel) or math.abs(strongHigh - lastStrongHighLabel) >= syminfo.mintick)
+        f_addProdLabel(time, strongHigh, "Strong High", false)
+        lastStrongHighLabel := strongHigh
+
+if intBosBull and effShowInternalBos and not bosBull and not chochLongReady
+    f_addInternalBosLabel(time, lastIntHi, "iBOS", true)
+if intBosBear and effShowInternalBos and not bosBear and not chochShortReady
+    f_addInternalBosLabel(time, lastIntLo, "iBOS", false)
+
+phExt = ta.pivothigh(high, pivotLenExternal, pivotLenExternal)
+plExt = ta.pivotlow(low,  pivotLenExternal, pivotLenExternal)
+pivotTimeExt = time[pivotLenExternal]
+
+validExtHighMove = not na(phExt) and (na(lastExtHigh) or math.abs(phExt - lastExtHigh) >= minPivotMove)
+validExtHighBars = na(lastExtHighBar) or (bar_index - lastExtHighBar >= minPivotBars)
+validExtHighClose = not requirePivotCloseConfirm or close < phExt
+if barstate.isconfirmed and not na(phExt) and not na(pivotTimeExt) and (na(lastExtHighTime) or pivotTimeExt != lastExtHighTime) and validExtHighMove and validExtHighBars and validExtHighClose
+    lastExtHigh := phExt
+    string txtH = na(prevExtHigh) ? "SH" : (phExt > prevExtHigh ? "HH" : "LH")
+    if txtH == "HH" or txtH == "LH"
+        if txtH == "LH"
+            lastExtLH := phExt
+            lastExtLHTime := pivotTimeExt
+    f_msLabel(pivotTimeExt, phExt, txtH, true)
+    prevExtHigh := phExt
+    lastExtHighTime := pivotTimeExt
+    lastExtHighBar := bar_index
+    lastSwingHigh := phExt
+    if useEQ and not na(prevSwingHigh) and math.abs(phExt - prevSwingHigh) <= eqTol
+        eqh := (phExt + prevSwingHigh) / 2.0
+        if productionMode
+            eqhLevelOk = na(lastEqhLevel) or math.abs(eqh - lastEqhLevel) >= syminfo.mintick
+            if eqhLevelOk
+                f_addProdLabel(pivotTimeExt, eqh, "EQH", false)
+                lastEqhLevel := eqh
+    prevSwingHigh := phExt
+    if localLiqCount >= 1
+        localHigh3 := localHigh2
+        localHigh2 := localHigh1
+        localHigh1 := phExt
+
+validExtLowMove = not na(plExt) and (na(lastExtLow) or math.abs(plExt - lastExtLow) >= minPivotMove)
+validExtLowBars = na(lastExtLowBar) or (bar_index - lastExtLowBar >= minPivotBars)
+validExtLowClose = not requirePivotCloseConfirm or close > plExt
+if barstate.isconfirmed and not na(plExt) and not na(pivotTimeExt) and (na(lastExtLowTime) or pivotTimeExt != lastExtLowTime) and validExtLowMove and validExtLowBars and validExtLowClose
+    lastExtLow := plExt
+    string txtL = na(prevExtLow) ? "SL" : (plExt < prevExtLow ? "LL" : "HL")
+    if txtL == "HL" or txtL == "LL"
+        if txtL == "HL"
+            lastExtHL := plExt
+            lastExtHLTime := pivotTimeExt
+    f_msLabel(pivotTimeExt, plExt, txtL, false)
+    prevExtLow := plExt
+    lastExtLowTime := pivotTimeExt
+    lastExtLowBar := bar_index
+    lastSwingLow := plExt
+    if useEQ and not na(prevSwingLow) and math.abs(plExt - prevSwingLow) <= eqTol
+        eql := (plExt + prevSwingLow) / 2.0
+        if productionMode
+            eqlLevelOk = na(lastEqlLevel) or math.abs(eql - lastEqlLevel) >= syminfo.mintick
+            if eqlLevelOk
+                f_addProdLabel(pivotTimeExt, eql, "EQL", true)
+                lastEqlLevel := eql
+    prevSwingLow := plExt
+    if localLiqCount >= 1
+        localLow3 := localLow2
+        localLow2 := localLow1
+        localLow1 := plExt
+
+plotshape(effShowSwings and not effMinimalMode and not na(phExt),
+     title="Swing High",
+     style=useSwingCircles ? shape.circle : shape.triangledown,
+     location=location.abovebar,
+     offset=-pivotLenExternal,
+     size=size.tiny,
+     color=color.new(color.red, 0))
+
+plotshape(effShowSwings and not effMinimalMode and not na(plExt),
+     title="Swing Low",
+     style=useSwingCircles ? shape.circle : shape.triangleup,
+     location=location.belowbar,
+     offset=-pivotLenExternal,
+     size=size.tiny,
+     color=color.new(color.green, 0))
+
+//========================
+// Internal pivots (CHoCH)
+//========================
+iphINT = ta.pivothigh(high, internalLen, internalLen)
+iplINT = ta.pivotlow(low,  internalLen, internalLen)
+
+if not na(iphINT)
+    lastIntHi := iphINT
+    lastIntHiTime := time[internalLen]
+if not na(iplINT)
+    lastIntLo := iplINT
+    lastIntLoTime := time[internalLen]
+
+if showPremiumDiscount and not na(legHigh) and not na(legLow)
+    rangeMid = f_mid(legHigh, legLow)
+    rangeStart = legDir == 1 and not na(lastExtHLTime) ? lastExtHLTime : legDir == -1 and not na(lastExtLHTime) ? lastExtLHTime : time
+    rangeEnd = time
+    if na(premiumBox)
+        premiumBox := box.new(rangeStart, legHigh, rangeEnd, rangeMid, xloc=xloc.bar_time, bgcolor=color.new(color.red, 85), border_color=color.new(color.red, 80))
+    else
+        box.set_left(premiumBox, rangeStart)
+        box.set_right(premiumBox, rangeEnd)
+        box.set_top(premiumBox, legHigh)
+        box.set_bottom(premiumBox, rangeMid)
+    if na(discountBox)
+        discountBox := box.new(rangeStart, rangeMid, rangeEnd, legLow, xloc=xloc.bar_time, bgcolor=color.new(color.green, 85), border_color=color.new(color.green, 80))
+    else
+        box.set_left(discountBox, rangeStart)
+        box.set_right(discountBox, rangeEnd)
+        box.set_top(discountBox, rangeMid)
+        box.set_bottom(discountBox, legLow)
+else
+    premiumBox := f_delBox(premiumBox)
+    discountBox := f_delBox(discountBox)
+
+//========================
+// Liquidity sources
+//========================
+pdh = usePDHL ? request.security(syminfo.tickerid, "D", high[1]) : na
+pdl = usePDHL ? request.security(syminfo.tickerid, "D", low[1])  : na
+
+wh = useWHWL ? request.security(syminfo.tickerid, "W", high[1]) : na
+wl = useWHWL ? request.security(syminfo.tickerid, "W", low[1])  : na
+
+inNY = trackNYHL ? not na(time(timeframe.period, sessionNY)) : false
+newNYbar = inNY and not inNY[1]
+
+if newNYbar
+    nyHigh := high
+    nyLow  := low
+else if inNY
+    nyHigh := math.max(nyHigh, high)
+    nyLow  := math.min(nyLow, low)
+
+//========================
+// Filters
+//========================
+killzone = f_inSession()
+trendOkLong = regimeMode == "Both" ? true : regimeMode == "Trend" ? trendState == 1 : trendState == 0
+trendOkShort = regimeMode == "Both" ? true : regimeMode == "Trend" ? trendState == -1 : trendState == 0
+drHigh = not na(legHigh) ? legHigh : pdHigh
+drLow = not na(legLow) ? legLow : pdLow
+drMid = not na(drHigh) and not na(drLow) ? f_mid(drHigh, drLow) : na
+pdOkLong = not enablePdFilter or na(drMid) or close <= drMid
+pdOkShort = not enablePdFilter or na(drMid) or close >= drMid
+allowLong  = killzone and htfDir >= 0 and trendOkLong and pdOkLong
+allowShort = killzone and htfDir <= 0 and trendOkShort and pdOkShort
+volOk = not useVolFilter or atr >= atrReg * volFilterMult
+cooldownOk = tradeCooldownBars == 0 or na(lastTradeBar) or (bar_index - lastTradeBar >= tradeCooldownBars)
+
+regimeTxt = trendTxt + "|VOL_" + volState + "|" + (killzone ? "NY_ON" : "NY_OFF")
+
+//========================
+// STATE MACHINE
+//========================
+ageL := stateL == 0 ? 0 : ageL + 1
+ageS := stateS == 0 ? 0 : ageS + 1
+if ageL > maxWaitBars
+    stateL := 0
+    liqTypeL := ""
+    sweepLow := na
+    poiLowL := na
+    poiHighL := na
+    poiMitL := false
+    poiFrozenL := false
+    poiTypeL := ""
+    poiLabelPendingL := false
+    poiBoxL := f_delBox(poiBoxL)
+    obBoxL := f_delBox(obBoxL)
+    chochLineL := f_delLine(chochLineL)
+    f_clearBoxes(projectedBoxes)
+if ageS > maxWaitBars
+    stateS := 0
+    liqTypeS := ""
+    sweepHigh := na
+    poiLowS := na
+    poiHighS := na
+    poiMitS := false
+    poiFrozenS := false
+    poiTypeS := ""
+    poiLabelPendingS := false
+    poiBoxS := f_delBox(poiBoxS)
+    obBoxS := f_delBox(obBoxS)
+    chochLineS := f_delLine(chochLineS)
+    f_clearBoxes(projectedBoxes)
+
+//========================
+// 1) WAIT_SWEEP
+//========================
+sweepPDL = allowLong and usePDHL and not na(pdl) and low < pdl and close > pdl and (pdl - low) >= sweepMinMove
+sweepNYL = allowLong and trackNYHL and not na(nyLow) and low < nyLow and close > nyLow and (nyLow - low) >= sweepMinMove
+sweepEQL = allowLong and useEQ and not na(eql) and low < eql and close > eql and (eql - low) >= sweepMinMove
+sweepWL  = allowLong and useWHWL and not na(wl) and low < wl and close > wl and (wl - low) >= sweepMinMove
+
+sweepPDH = allowShort and usePDHL and not na(pdh) and high > pdh and close < pdh and (high - pdh) >= sweepMinMove
+sweepNYH = allowShort and trackNYHL and not na(nyHigh) and high > nyHigh and close < nyHigh and (high - nyHigh) >= sweepMinMove
+sweepEQH = allowShort and useEQ and not na(eqh) and high > eqh and close < eqh and (high - eqh) >= sweepMinMove
+sweepWH  = allowShort and useWHWL and not na(wh) and high > wh and close < wh and (high - wh) >= sweepMinMove
+
+sweepLocalL = allowLong and (
+    (not na(localLow1) and low < localLow1 and close > localLow1 and (localLow1 - low) >= sweepMinMove) or
+    (not na(localLow2) and low < localLow2 and close > localLow2 and (localLow2 - low) >= sweepMinMove) or
+    (not na(localLow3) and low < localLow3 and close > localLow3 and (localLow3 - low) >= sweepMinMove)
+)
+sweepLocalS = allowShort and (
+    (not na(localHigh1) and high > localHigh1 and close < localHigh1 and (high - localHigh1) >= sweepMinMove) or
+    (not na(localHigh2) and high > localHigh2 and close < localHigh2 and (high - localHigh2) >= sweepMinMove) or
+    (not na(localHigh3) and high > localHigh3 and close < localHigh3 and (high - localHigh3) >= sweepMinMove)
+)
+
+sweepLong  = stateL == 0 and (sweepPDL or sweepNYL or sweepEQL or sweepWL or sweepLocalL)
+sweepShort = stateS == 0 and (sweepPDH or sweepNYH or sweepEQH or sweepWH or sweepLocalS)
+
+if sweepLong
+    sweepLow := low
+    liqTypeL := sweepPDL ? "PDL" : sweepNYL ? "NYL" : sweepEQL ? "EQL" : sweepWL ? "WL" : "LCL"
+    lastSweepLBar := bar_index
+    stateL := 1
+    f_addSweepLabel(time, low, "SSL", true)
+
+if sweepShort
+    sweepHigh := high
+    liqTypeS := sweepPDH ? "PDH" : sweepNYH ? "NYH" : sweepEQH ? "EQH" : sweepWH ? "WH" : "LCH"
+    lastSweepSBar := bar_index
+    stateS := 1
+    f_addSweepLabel(time, high, "BSL", false)
+
+//========================
+// 2) WAIT_DISPLACEMENT
+//========================
+cRange = high - low
+cBody  = math.abs(close - open)
+bullDisp = stateL == 1 and close > open and cRange >= atr * dispAtrMult and (cBody / cRange) >= dispBodyPct
+bearDisp = stateS == 1 and close < open and cRange >= atr * dispAtrMult and (cBody / cRange) >= dispBodyPct
+
+bullImpulseBos = bullDisp and not na(lastSwingHigh) and close > lastSwingHigh
+bearImpulseBos = bearDisp and not na(lastSwingLow) and close < lastSwingLow
+
+if bullDisp
+    stateL := 2
+    obSweepOkL = not obRequireSweep or (not na(lastSweepLBar) and bar_index - lastSweepLBar <= obSweepMaxBars)
+    obEngulfL = obMode == "Engulfing" ? (close[1] < open[1] and open[1] > close[2] and close[1] < open[2]) : (close[1] < open[1])
+    obBosOkL = not obRequireBos or bullImpulseBos
+    if useOB and obSweepOkL and obEngulfL and obBosOkL
+        obLowL := low[1]
+        obHighL := high[1]
+        obBarL := bar_index - 1
+        obValidL := true
+        obMitL := false
+
+if bearDisp
+    stateS := 2
+    obSweepOkS = not obRequireSweep or (not na(lastSweepSBar) and bar_index - lastSweepSBar <= obSweepMaxBars)
+    obEngulfS = obMode == "Engulfing" ? (close[1] > open[1] and open[1] < close[2] and close[1] > open[2]) : (close[1] > open[1])
+    obBosOkS = not obRequireBos or bearImpulseBos
+    if useOB and obSweepOkS and obEngulfS and obBosOkS
+        obLowS := low[1]
+        obHighS := high[1]
+        obBarS := bar_index - 1
+        obValidS := true
+        obMitS := false
+
+//========================
+// 3) WAIT_CHOCH
+//========================
+chochLong  = stateL == 2 and barstate.isconfirmed and not na(lastIntHi) and not na(lastIntHiTime) and close > lastIntHi
+chochShort = stateS == 2 and barstate.isconfirmed and not na(lastIntLo) and not na(lastIntLoTime) and close < lastIntLo
+chochLongEvent = chochLong and not chochLong[1]
+chochShortEvent = chochShort and not chochShort[1]
+chochTime = time
+induceBear = intBosBull and not bosBull and not chochLong and upperWick >= atr * inducementAtrMult and induceReady
+induceBull = intBosBear and not bosBear and not chochShort and lowerWick >= atr * inducementAtrMult and induceReady
+
+if chochLongEvent
+    chochBarsOk = na(lastChochBar) or (bar_index - lastChochBar >= minChochBars)
+    chochLevelOk = na(lastChochLevel) or math.abs(lastIntHi - lastChochLevel) >= syminfo.mintick
+    if chochBarsOk and chochLevelOk
+        chochLineL := f_delLine(chochLineL)
+        chochLineL := f_addChochLine(lastIntHiTime, lastIntHi, time, true)
+        f_addChochLabel(chochTime, lastIntHi, "CHoCH", true)
+        lastChochBar := bar_index
+        lastChochLevel := lastIntHi
+    extTrend := 0
+    stateL := 3
+
+if chochShortEvent
+    chochBarsOk = na(lastChochBar) or (bar_index - lastChochBar >= minChochBars)
+    chochLevelOk = na(lastChochLevel) or math.abs(lastIntLo - lastChochLevel) >= syminfo.mintick
+    if chochBarsOk and chochLevelOk
+        chochLineS := f_delLine(chochLineS)
+        chochLineS := f_addChochLine(lastIntLoTime, lastIntLo, time, false)
+        f_addChochLabel(chochTime, lastIntLo, "CHoCH", false)
+        lastChochBar := bar_index
+        lastChochLevel := lastIntLo
+    extTrend := 0
+    stateS := 3
+
+if induceBear
+    f_addInducementLabel(time, high, "IDM", false)
+    lastInduceBar := bar_index
+if induceBull
+    f_addInducementLabel(time, low, "IDM", true)
+    lastInduceBar := bar_index
+
+//========================
+// 4) WAIT_POI (FVG / OB)
+//========================
+bullFvg = bar_index >= 2 and high[2] < low
+bearFvg = bar_index >= 2 and low[2]  > high
+
+bullFvgSize = bullFvg ? (low - high[2]) : 0.0
+bearFvgSize = bearFvg ? (low[2] - high) : 0.0
+
+fvgLongReady  = bullFvg and bullFvgSize >= minFvgSize
+fvgShortReady = bearFvg and bearFvgSize >= minFvgSize
+
+if stateL == 3
+    if poiMode == "FVG" and fvgLongReady
+        poiLowL  := high[2]
+        poiHighL := low
+        poiTypeL := "FVG"
+        obValidL := false
+        obBoxL := f_delBox(obBoxL)
+        poiLabelPendingL := true
+        stateL := 4
+    else if poiMode == "OB" and obValidL
+        poiLowL  := obLowL
+        poiHighL := obHighL
+        poiTypeL := "OB"
+        obValidL := false
+        obBoxL := f_delBox(obBoxL)
+        poiLabelPendingL := true
+        stateL := 4
+    else if poiMode == "BothPreferFVG"
+        if fvgLongReady
+            poiLowL  := high[2]
+            poiHighL := low
+            poiTypeL := "FVG"
+            obValidL := false
+            obBoxL := f_delBox(obBoxL)
+            poiLabelPendingL := true
+            stateL := 4
+        else if obValidL
+            poiLowL  := obLowL
+            poiHighL := obHighL
+            poiTypeL := "OB"
+            obValidL := false
+            obBoxL := f_delBox(obBoxL)
+            poiLabelPendingL := true
+            stateL := 4
+    else if poiMode == "BothPreferOB"
+        if obValidL
+            poiLowL  := obLowL
+            poiHighL := obHighL
+            poiTypeL := "OB"
+            obValidL := false
+            obBoxL := f_delBox(obBoxL)
+            poiLabelPendingL := true
+            stateL := 4
+        else if fvgLongReady
+            poiLowL  := high[2]
+            poiHighL := low
+            poiTypeL := "FVG"
+            poiLabelPendingL := true
+            stateL := 4
+
+if stateS == 3
+    if poiMode == "FVG" and fvgShortReady
+        poiLowS  := high
+        poiHighS := low[2]
+        poiTypeS := "FVG"
+        obValidS := false
+        obBoxS := f_delBox(obBoxS)
+        poiLabelPendingS := true
+        stateS := 4
+    else if poiMode == "OB" and obValidS
+        poiLowS  := obLowS
+        poiHighS := obHighS
+        poiTypeS := "OB"
+        obValidS := false
+        obBoxS := f_delBox(obBoxS)
+        poiLabelPendingS := true
+        stateS := 4
+    else if poiMode == "BothPreferFVG"
+        if fvgShortReady
+            poiLowS  := high
+            poiHighS := low[2]
+            poiTypeS := "FVG"
+            obValidS := false
+            obBoxS := f_delBox(obBoxS)
+            poiLabelPendingS := true
+            stateS := 4
+        else if obValidS
+            poiLowS  := obLowS
+            poiHighS := obHighS
+            poiTypeS := "OB"
+            obValidS := false
+            obBoxS := f_delBox(obBoxS)
+            poiLabelPendingS := true
+            stateS := 4
+    else if poiMode == "BothPreferOB"
+        if obValidS
+            poiLowS  := obLowS
+            poiHighS := obHighS
+            poiTypeS := "OB"
+            obValidS := false
+            obBoxS := f_delBox(obBoxS)
+            poiLabelPendingS := true
+            stateS := 4
+        else if fvgShortReady
+            poiLowS  := high
+            poiHighS := low[2]
+            poiTypeS := "FVG"
+            poiLabelPendingS := true
+            stateS := 4
+
+if poiLabelPendingL and not na(poiLowL)
+    f_addPoiLabel(time, f_mid(poiLowL, poiHighL), poiTypeL, true)
+    poiLabelPendingL := false
+if poiLabelPendingS and not na(poiLowS)
+    f_addPoiLabel(time, f_mid(poiLowS, poiHighS), poiTypeS, false)
+    poiLabelPendingS := false
+
+if stateL == 4 and not na(poiLowL) and effShowFvgBox
+    if na(poiBoxL)
+        poiBoxL := box.new(bar_index, poiHighL, bar_index, poiLowL, bgcolor=bullPoiBg, border_color=bullPoiBd)
+        f_pushBox(zoneBoxes, 6, poiBoxL)
+        poiFrozenL := false
+        if freezePoiOnCreate and not na(poiBoxL)
+            box.set_right(poiBoxL, bar_index + poiFreezeBars)
+            poiFrozenL := true
+    else
+        box.set_top(poiBoxL, poiHighL)
+        box.set_bottom(poiBoxL, poiLowL)
+
+if stateS == 4 and not na(poiLowS) and effShowFvgBox
+    if na(poiBoxS)
+        poiBoxS := box.new(bar_index, poiHighS, bar_index, poiLowS, bgcolor=bearPoiBg, border_color=bearPoiBd)
+        f_pushBox(zoneBoxes, 6, poiBoxS)
+        poiFrozenS := false
+        if freezePoiOnCreate and not na(poiBoxS)
+            box.set_right(poiBoxS, bar_index + poiFreezeBars)
+            poiFrozenS := true
+    else
+        box.set_top(poiBoxS, poiHighS)
+        box.set_bottom(poiBoxS, poiLowS)
+
+if effShowObBox and obValidL and not na(obLowL)
+    if na(obBoxL)
+        obBoxL := box.new(bar_index, obHighL, bar_index, obLowL, bgcolor=color.new(color.green, 80), border_color=color.new(color.green, 60))
+        f_pushBox(zoneBoxes, 6, obBoxL)
+        box.set_right(obBoxL, bar_index + poiFreezeBars)
+    else
+        box.set_top(obBoxL, obHighL)
+        box.set_bottom(obBoxL, obLowL)
+if effShowObBox and obValidS and not na(obHighS)
+    if na(obBoxS)
+        obBoxS := box.new(bar_index, obHighS, bar_index, obLowS, bgcolor=color.new(color.red, 80), border_color=color.new(color.red, 60))
+        f_pushBox(zoneBoxes, 6, obBoxS)
+        box.set_right(obBoxS, bar_index + poiFreezeBars)
+    else
+        box.set_top(obBoxS, obHighS)
+        box.set_bottom(obBoxS, obLowS)
+
+if extendPoi
+    if not na(poiBoxL) and not poiFrozenL
+        box.set_right(poiBoxL, bar_index)
+    if not na(poiBoxS) and not poiFrozenS
+        box.set_right(poiBoxS, bar_index)
+
+//========================
+// 5) WAIT_RETEST + CONFIRM
+//========================
+poiMidL = not na(poiLowL) ? f_mid(poiLowL, poiHighL) : na
+poiMidS = not na(poiLowS) ? f_mid(poiLowS, poiHighS) : na
+
+rangeMid = not na(lastSwingHigh) and not na(lastSwingLow) ? f_mid(lastSwingHigh, lastSwingLow) : na
+pdLongOk = not enablePdFilter or (not na(rangeMid) and close <= rangeMid)
+pdShortOk = not enablePdFilter or (not na(rangeMid) and close >= rangeMid)
+
+retestLongTouched  = stateL == 4 and not na(poiLowL) and (low <= poiHighL and high >= poiLowL)
+retestShortTouched = stateS == 4 and not na(poiLowS) and (low <= poiHighS and high >= poiLowS)
+
+confirmLong  = retestLongTouched and (entryStrict ? close > poiHighL : close > poiMidL) and pdLongOk
+confirmShort = retestShortTouched and (entryStrict ? close < poiLowS : close < poiMidS) and pdShortOk
+
+if retestLongTouched and not poiMitL and not na(poiBoxL)
+    poiMitL := true
+    box.set_bgcolor(poiBoxL, bullPoiBgMit)
+    box.set_border_color(poiBoxL, bullPoiBdMit)
+
+if retestShortTouched and not poiMitS and not na(poiBoxS)
+    poiMitS := true
+    box.set_bgcolor(poiBoxS, bearPoiBgMit)
+    box.set_border_color(poiBoxS, bearPoiBdMit)
+
+if fvgDeleteOnFill and not invalidateOnPoiBreak and poiTypeL == "FVG" and not na(poiLowL) and close <= poiLowL
+    poiLowL := na
+    poiHighL := na
+    poiTypeL := ""
+    poiBoxL := f_delBox(poiBoxL)
+if fvgDeleteOnFill and not invalidateOnPoiBreak and poiTypeS == "FVG" and not na(poiHighS) and close >= poiHighS
+    poiLowS := na
+    poiHighS := na
+    poiTypeS := ""
+    poiBoxS := f_delBox(poiBoxS)
+
+if obMitigateOnTouch and obValidL and not obMitL and not na(obLowL) and (low <= obHighL and high >= obLowL)
+    obMitL := true
+    if not na(obBoxL)
+        box.set_bgcolor(obBoxL, color.new(color.green, 92))
+        box.set_border_color(obBoxL, color.new(color.green, 70))
+
+if obMitigateOnTouch and obValidS and not obMitS and not na(obHighS) and (low <= obHighS and high >= obLowS)
+    obMitS := true
+    if not na(obBoxS)
+        box.set_bgcolor(obBoxS, color.new(color.red, 92))
+        box.set_border_color(obBoxS, color.new(color.red, 70))
+
+// Invalidation
+if stateL == 4 and ((invalidateOnPoiBreak and close < poiLowL) or (invalidateOnSweepBreak and not na(sweepLow) and close < sweepLow))
+    stateL := 0
+    liqTypeL := ""
+    poiLowL := na
+    poiHighL := na
+    poiMitL := false
+    poiTypeL := ""
+    poiLabelPendingL := false
+    poiBoxL := f_delBox(poiBoxL)
+    obBoxL := f_delBox(obBoxL)
+    chochLineL := f_delLine(chochLineL)
+    f_clearBoxes(projectedBoxes)
+
+if stateS == 4 and ((invalidateOnPoiBreak and close > poiHighS) or (invalidateOnSweepBreak and not na(sweepHigh) and close > sweepHigh))
+    stateS := 0
+    liqTypeS := ""
+    poiLowS := na
+    poiHighS := na
+    poiMitS := false
+    poiTypeS := ""
+    poiLabelPendingS := false
+    poiBoxS := f_delBox(poiBoxS)
+    obBoxS := f_delBox(obBoxS)
+    chochLineS := f_delLine(chochLineS)
+    f_clearBoxes(projectedBoxes)
+
+//========================
+// SCORING (0–100)
+//========================
+liqScoreL = liqTypeL == "PDL" ? 25 : liqTypeL == "NYL" ? 20 : liqTypeL == "EQL" ? 15 : liqTypeL == "WL" ? 20 : 10
+liqScoreS = liqTypeS == "PDH" ? 25 : liqTypeS == "NYH" ? 20 : liqTypeS == "EQH" ? 15 : liqTypeS == "WH" ? 20 : 10
+impScoreL = bullImpulseBos ? 10 : 0
+impScoreS = bearImpulseBos ? 10 : 0
+
+scoreLong  = (stateL >= 1 ? liqScoreL : 0) + (stateL >= 2 ? 25 : 0) + (stateL >= 3 ? 20 : 0) + (stateL >= 4 ? 20 : 0) + (killzone ? 10 : 0) + impScoreL
+scoreShort = (stateS >= 1 ? liqScoreS : 0) + (stateS >= 2 ? 25 : 0) + (stateS >= 3 ? 20 : 0) + (stateS >= 4 ? 20 : 0) + (killzone ? 10 : 0) + impScoreS
+
+//========================
+// TRADE PLAN (Entry/SL/TP)
+//========================
+entryLongEvent = stateL == 4 and confirmLong and not confirmLong[1] and allowLong and volOk and cooldownOk
+entryShortEvent = stateS == 4 and confirmShort and not confirmShort[1] and allowShort and volOk and cooldownOk
+
+entryLongPrice = entryMode == "Market" ? close : entryMode == "Limit Mid" ? poiMidL : poiHighL
+entryShortPrice = entryMode == "Market" ? close : entryMode == "Limit Mid" ? poiMidS : poiLowS
+
+bufferTicks = bufferMode == "Ticks" ? bufferValue * syminfo.mintick : bufferValue * atr
+slLong = slMode == "Sweep" ? (sweepLow - bufferTicks) : slMode == "POI" ? (poiLowL - bufferTicks) : slMode == "Swing" ? (lastSwingLow - bufferTicks) : (entryLongPrice - atr * bufferValue)
+slShort = slMode == "Sweep" ? (sweepHigh + bufferTicks) : slMode == "POI" ? (poiHighS + bufferTicks) : slMode == "Swing" ? (lastSwingHigh + bufferTicks) : (entryShortPrice + atr * bufferValue)
+
+rLong = math.abs(entryLongPrice - slLong)
+rShort = math.abs(slShort - entryShortPrice)
+
+liqTp1Long = f_closestAbove(entryLongPrice, lastSwingHigh, eqh, pdh)
+liqTp2Long = f_farthestAbove(entryLongPrice, pdh, wh, lastSwingHigh)
+liqTp1Short = f_closestBelow(entryShortPrice, lastSwingLow, eql, pdl)
+liqTp2Short = f_farthestBelow(entryShortPrice, pdl, wl, lastSwingLow)
+
+rrTp1Long = entryLongPrice + rLong * rr1
+rrTp2Long = entryLongPrice + rLong * rr2
+rrTp1Short = entryShortPrice - rShort * rr1
+rrTp2Short = entryShortPrice - rShort * rr2
+
+tp1Long = tpMode == "RR" ? rrTp1Long : tpMode == "Hybrid" and hybridMode == "TP1 RR / TP2 Liquidity" ? rrTp1Long : nz(liqTp1Long, rrTp1Long)
+tp2Long = tpMode == "RR" ? rrTp2Long : tpMode == "Hybrid" and hybridMode == "TP1 Liquidity / TP2 RR" ? rrTp2Long : nz(liqTp2Long, rrTp2Long)
+tp1Short = tpMode == "RR" ? rrTp1Short : tpMode == "Hybrid" and hybridMode == "TP1 RR / TP2 Liquidity" ? rrTp1Short : nz(liqTp1Short, rrTp1Short)
+tp2Short = tpMode == "RR" ? rrTp2Short : tpMode == "Hybrid" and hybridMode == "TP1 Liquidity / TP2 RR" ? rrTp2Short : nz(liqTp2Short, rrTp2Short)
+
+if entryLongEvent
+    if not showPlanHistory
+        f_clearBoxes(planBoxes)
+        f_clearLines(planLines)
+        f_clearLabels(planLbls)
+    f_addPlanLineLabel(entryLongPrice, "ENTRY", true)
+    f_addPlanLineLabel(slLong, "SL", false)
+    f_addPlanLineLabel(tp1Long, "TP1", true)
+    f_addPlanLineLabel(tp2Long, "TP2", true)
+    f_addPlanBox(entryLongPrice, slLong, false)
+    f_addPlanBox(tp2Long, entryLongPrice, true)
+    lastTradeBar := bar_index
+    if enableAlerts
+        msg = "{\"engine\":\"" + engineName + "\",\"symbol\":\"" + syminfo.ticker + "\",\"tf\":\"" + timeframe.period +
+              "\",\"signal\":\"LONG\",\"entry\":" + str.tostring(entryLongPrice) +
+              ",\"sl\":" + str.tostring(slLong) + ",\"tp1\":" + str.tostring(tp1Long) + ",\"tp2\":" + str.tostring(tp2Long) +
+              ",\"poiType\":\"" + poiTypeL + "\",\"liq\":\"" + liqTypeL + "\",\"score\":" + str.tostring(scoreLong) +
+              ",\"timestamp\":" + str.tostring(time) + "}"
+        alert(msg, alert.freq_once_per_bar_close)
+
+if entryShortEvent
+    if not showPlanHistory
+        f_clearBoxes(planBoxes)
+        f_clearLines(planLines)
+        f_clearLabels(planLbls)
+    f_addPlanLineLabel(entryShortPrice, "ENTRY", false)
+    f_addPlanLineLabel(slShort, "SL", false)
+    f_addPlanLineLabel(tp1Short, "TP1", false)
+    f_addPlanLineLabel(tp2Short, "TP2", false)
+    f_addPlanBox(slShort, entryShortPrice, false)
+    f_addPlanBox(entryShortPrice, tp2Short, true)
+    lastTradeBar := bar_index
+    if enableAlerts
+        msg = "{\"engine\":\"" + engineName + "\",\"symbol\":\"" + syminfo.ticker + "\",\"tf\":\"" + timeframe.period +
+              "\",\"signal\":\"SHORT\",\"entry\":" + str.tostring(entryShortPrice) +
+              ",\"sl\":" + str.tostring(slShort) + ",\"tp1\":" + str.tostring(tp1Short) + ",\"tp2\":" + str.tostring(tp2Short) +
+              ",\"poiType\":\"" + poiTypeS + "\",\"liq\":\"" + liqTypeS + "\",\"score\":" + str.tostring(scoreShort) +
+              ",\"timestamp\":" + str.tostring(time) + "}"
+        alert(msg, alert.freq_once_per_bar_close)
+
+//========================
+// CONFIRMED -> plan + optional alert + reset
+//========================
+gradeCooldownOk = minGradeBars == 0 or na(lastGradeBar) or (bar_index - lastGradeBar >= minGradeBars)
+if stateL == 4 and confirmLong and gradeCooldownOk and (scoreLong >= scoreBminus or not showAllGrades)
+    entry = close
+    sl    = (not na(sweepLow) ? sweepLow : low) - (atr * slBufferAtr)
+    r     = entry - sl
+    tp1   = not na(lastSwingHigh) ? lastSwingHigh : (entry + r * 1.0)
+    tp2   = entry + r * rrTarget
+    gradeTxt = f_gradeText(scoreLong)
+    gradeColor = f_gradeColor(scoreLong)
+
+    if not productionMode
+        label.new(bar_index, high, "LONG " + gradeTxt + " (" + str.tostring(scoreLong) + ")", style=label.style_label_up,
+             textcolor=color.black, color=gradeColor, size=size.small)
+        lastGradeBar := bar_index
+
+    if debugReasons
+        reasonTxt = "SWEEP_" + liqTypeL + " → DISP → CHOCH → " + poiTypeL + " → RETEST"
+        reasonTxt += enablePdFilter ? " → PD_FILTER" : ""
+        f_addReasonLabel(time, high, reasonTxt, true)
+
+    if enableAlerts and scoreLong >= minScore
+        msg = "{\"engine\":\"" + engineName + "\",\"symbol\":\"" + syminfo.ticker + "\",\"tf\":\"" + timeframe.period +
+              "\",\"signal\":\"LONG\",\"state\":\"CONFIRMED\",\"score\":" + str.tostring(scoreLong) +
+              ",\"liq\":\"" + liqTypeL + "\",\"regime\":\"" + regimeTxt + "\",\"entry\":" + str.tostring(entry) +
+              ",\"sl\":" + str.tostring(sl) + ",\"tp1\":" + str.tostring(tp1) + ",\"tp2\":" + str.tostring(tp2) +
+              ",\"poiType\":\"" + poiTypeL + "\",\"poiLow\":" + str.tostring(poiLowL) + ",\"poiHigh\":" + str.tostring(poiHighL) +
+              ",\"reasons\":[\"SWEEP_" + liqTypeL + "\",\"DISPLACEMENT\",\"CHOCH\",\"" + poiTypeL + "\",\"RETEST\",\"GRADE_" + gradeTxt + "\"" + (enablePdFilter ? ",\"PD_FILTER\"" : "") + "]}"
+        alert(msg, alert.freq_once_per_bar_close)
+
+    stateL := 0
+    ageL := 0
+    liqTypeL := ""
+    sweepLow := na
+    poiLowL := na
+    poiHighL := na
+    poiMitL := false
+    poiTypeL := ""
+    poiFrozenL := false
+    poiLabelPendingL := false
+    poiBoxL := f_delBox(poiBoxL)
+    obBoxL := f_delBox(obBoxL)
+    chochLineL := f_delLine(chochLineL)
+
+gradeCooldownOk := minGradeBars == 0 or na(lastGradeBar) or (bar_index - lastGradeBar >= minGradeBars)
+if stateS == 4 and confirmShort and gradeCooldownOk and (scoreShort >= scoreBminus or not showAllGrades)
+    entry = close
+    sl    = (not na(sweepHigh) ? sweepHigh : high) + (atr * slBufferAtr)
+    r     = sl - entry
+    tp1   = not na(lastSwingLow) ? lastSwingLow : (entry - r * 1.0)
+    tp2   = entry - r * rrTarget
+    gradeTxt = f_gradeText(scoreShort)
+    gradeColor = f_gradeColor(scoreShort)
+
+    if not productionMode
+        label.new(bar_index, low, "SHORT " + gradeTxt + " (" + str.tostring(scoreShort) + ")", style=label.style_label_down,
+             textcolor=color.white, color=gradeColor, size=size.small)
+        lastGradeBar := bar_index
+
+    if debugReasons
+        reasonTxt = "SWEEP_" + liqTypeS + " → DISP → CHOCH → " + poiTypeS + " → RETEST"
+        reasonTxt += enablePdFilter ? " → PD_FILTER" : ""
+        f_addReasonLabel(time, low, reasonTxt, false)
+
+    if enableAlerts and scoreShort >= minScore
+        msg = "{\"engine\":\"" + engineName + "\",\"symbol\":\"" + syminfo.ticker + "\",\"tf\":\"" + timeframe.period +
+              "\",\"signal\":\"SHORT\",\"state\":\"CONFIRMED\",\"score\":" + str.tostring(scoreShort) +
+              ",\"liq\":\"" + liqTypeS + "\",\"regime\":\"" + regimeTxt + "\",\"entry\":" + str.tostring(entry) +
+              ",\"sl\":" + str.tostring(sl) + ",\"tp1\":" + str.tostring(tp1) + ",\"tp2\":" + str.tostring(tp2) +
+              ",\"poiType\":\"" + poiTypeS + "\",\"poiLow\":" + str.tostring(poiLowS) + ",\"poiHigh\":" + str.tostring(poiHighS) +
+              ",\"reasons\":[\"SWEEP_" + liqTypeS + "\",\"DISPLACEMENT\",\"CHOCH\",\"" + poiTypeS + "\",\"RETEST\",\"GRADE_" + gradeTxt + "\"" + (enablePdFilter ? ",\"PD_FILTER\"" : "") + "]}"
+        alert(msg, alert.freq_once_per_bar_close)
+
+    stateS := 0
+    ageS := 0
+    liqTypeS := ""
+    sweepHigh := na
+    poiLowS := na
+    poiHighS := na
+    poiMitS := false
+    poiTypeS := ""
+    poiFrozenS := false
+    poiLabelPendingS := false
+    poiBoxS := f_delBox(poiBoxS)
+    obBoxS := f_delBox(obBoxS)
+    chochLineS := f_delLine(chochLineS)
+
+//========================
+// HUD
+//========================
+if debugHUD
+    hudTxt := "Bias: " + biasTxt
+    hudTxt += " | Regime: " + regimeTxt
+    if not productionMode
+        hudTxt += " | L: " + f_stateTxt(stateL) + " (" + str.tostring(scoreLong) + ")"
+        hudTxt += " | S: " + f_stateTxt(stateS) + " (" + str.tostring(scoreShort) + ")"
+    table.cell(hudT, 0, 0, hudTxt, text_color=color.white, bgcolor=color.new(color.black, 0))
