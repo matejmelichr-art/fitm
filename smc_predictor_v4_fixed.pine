@@ -1,0 +1,339 @@
+//@version=5
+indicator("SMC Analyzer + Outcome Predictor [v4]",
+          shorttitle="SMC Predictor", overlay=true,
+          max_lines_count=500, max_boxes_count=500, max_labels_count=500)
+
+grp1 = "Analyza"
+grp2 = "Outcome / Predikce"
+grp3 = "Zobrazeni"
+
+i_swing     = input.int(10,    "Swing delka",      minval=3,  maxval=30,  group=grp1)
+i_atr       = input.int(14,    "ATR perioda",      minval=5,  maxval=50,  group=grp1)
+i_lookback  = input.int(50,    "Lookback",         minval=20, maxval=200, group=grp1)
+i_tp1_r     = input.float(1.5, "TP1 ATR x",        minval=0.5,step=0.25,  group=grp2)
+i_tp2_r     = input.float(3.0, "TP2 ATR x",        minval=1.0,step=0.25,  group=grp2)
+i_tp3_r     = input.float(5.0, "TP3 ATR x",        minval=2.0,step=0.5,   group=grp2)
+i_sl_r      = input.float(1.0, "SL ATR x",         minval=0.3,step=0.25,  group=grp2)
+i_fwd       = input.int(20,    "Predikce svicek",  minval=5,  maxval=100, group=grp2)
+i_show_pred = input.bool(true, "Zobrazit predikci",                        group=grp3)
+i_show_tgt  = input.bool(true, "Zobrazit targety",                         group=grp3)
+i_show_ob   = input.bool(true, "Zobrazit OB",                              group=grp3)
+i_show_fvg  = input.bool(true, "Zobrazit FVG",                             group=grp3)
+i_show_liq  = input.bool(true, "Zobrazit Liquidity",                       group=grp3)
+
+atr     = ta.atr(i_atr)
+ema20   = ta.ema(close, 20)
+ema50   = ta.ema(close, 50)
+ema200  = ta.ema(close, 200)
+rsi     = ta.rsi(close, 14)
+macd_l  = ta.ema(close, 12) - ta.ema(close, 26)
+macd_s  = ta.ema(macd_l, 9)
+macd_h  = macd_l - macd_s
+vol_sma = ta.sma(volume, 20)
+vol_r   = volume / vol_sma
+returns = math.log(close / close[1])
+hv      = ta.stdev(returns, 20) * math.sqrt(252) * 100
+
+ph = ta.pivothigh(high, i_swing, i_swing)
+pl = ta.pivotlow(low,  i_swing, i_swing)
+
+var float last_sh = na
+var float last_sl = na
+var int   sh_bar  = na
+var int   sl_bar  = na
+
+if not na(ph)
+    last_sh := ph
+    sh_bar  := bar_index[i_swing]
+
+if not na(pl)
+    last_sl := pl
+    sl_bar  := bar_index[i_swing]
+
+var string trend      = "neutral"
+var int    trend_bars = 0
+
+bull_bos   = not na(last_sh) and close > last_sh and close[1] <= last_sh
+bear_bos   = not na(last_sl) and close < last_sl and close[1] >= last_sl
+bull_choch = trend == "bearish" and bull_bos
+bear_choch = trend == "bullish" and bear_bos
+
+if bull_bos
+    trend      := "bullish"
+    trend_bars := 0
+
+if bear_bos
+    trend      := "bearish"
+    trend_bars := 0
+
+trend_bars := trend_bars + 1
+
+if i_show_ob
+    if bull_bos
+        line.new(bar_index[1], last_sh, bar_index, last_sh, color=#00d4aa, width=1, style=line.style_dashed)
+        label.new(bar_index, last_sh + atr * 0.2, bull_choch ? "CHoCH" : "BOS", style=label.style_label_left, color=color.new(#00d4aa, 40), textcolor=color.white, size=size.small)
+    if bear_bos
+        line.new(bar_index[1], last_sl, bar_index, last_sl, color=#ff4b4b, width=1, style=line.style_dashed)
+        label.new(bar_index, last_sl - atr * 0.2, bear_choch ? "CHoCH" : "BOS", style=label.style_label_left, color=color.new(#ff4b4b, 40), textcolor=color.white, size=size.small)
+
+bull_ob = close[1] < open[1] and close > open and close > high[1]
+bear_ob = close[1] > open[1] and close < open and close < low[1]
+
+var float bull_ob_top = na
+var float bull_ob_bot = na
+var float bear_ob_top = na
+var float bear_ob_bot = na
+
+if bull_ob
+    bull_ob_top := math.max(open[1], close[1])
+    bull_ob_bot := math.min(open[1], close[1])
+    if i_show_ob
+        box.new(bar_index[1], bull_ob_top, bar_index + i_lookback, bull_ob_bot, bgcolor=color.new(#00d4aa, 88), border_color=#00d4aa, border_width=1)
+
+if bear_ob
+    bear_ob_top := math.max(open[1], close[1])
+    bear_ob_bot := math.min(open[1], close[1])
+    if i_show_ob
+        box.new(bar_index[1], bear_ob_top, bar_index + i_lookback, bear_ob_bot, bgcolor=color.new(#ff4b4b, 88), border_color=#ff4b4b, border_width=1)
+
+on_bull_ob = not na(bull_ob_bot) and close >= bull_ob_bot and close <= bull_ob_top
+on_bear_ob = not na(bear_ob_bot) and close >= bear_ob_bot and close <= bear_ob_top
+
+bull_fvg = low > high[2] and (low - high[2]) / high[2] * 100 >= 0.1
+bear_fvg = high < low[2]  and (low[2] - high) / high * 100 >= 0.1
+
+if bull_fvg and i_show_fvg
+    box.new(bar_index[2], low, bar_index + 25, high[2], bgcolor=color.new(#00d4aa, 93), border_color=color.new(#00d4aa, 60), border_style=line.style_dotted)
+
+if bear_fvg and i_show_fvg
+    box.new(bar_index[2], low[2], bar_index + 25, high, bgcolor=color.new(#ff4b4b, 93), border_color=color.new(#ff4b4b, 60), border_style=line.style_dotted)
+
+ssl_sweep = not na(last_sl) and low < last_sl and close > last_sl
+bsl_sweep = not na(last_sh) and high > last_sh and close < last_sh
+
+if i_show_liq
+    if not na(last_sh) and barstate.islast
+        line.new(sh_bar, last_sh, bar_index + 10, last_sh, color=color.new(#ffd700, 50), width=1, style=line.style_dotted, extend=extend.right)
+    if not na(last_sl) and barstate.islast
+        line.new(sl_bar, last_sl, bar_index + 10, last_sl, color=color.new(#ffd700, 50), width=1, style=line.style_dotted, extend=extend.right)
+
+if i_show_liq and ssl_sweep
+    label.new(bar_index, low - atr * 0.5, "SSL", style=label.style_label_up, color=#00d4aa, textcolor=color.white, size=size.small)
+
+if i_show_liq and bsl_sweep
+    label.new(bar_index, high + atr * 0.5, "BSL", style=label.style_label_down, color=#ff4b4b, textcolor=color.white, size=size.small)
+
+pd_range = not na(last_sh) and not na(last_sl) ? last_sh - last_sl : na
+eq       = not na(pd_range) ? last_sl + pd_range * 0.5   : na
+fib618   = not na(pd_range) ? last_sl + pd_range * 0.618 : na
+fib705   = not na(pd_range) ? last_sl + pd_range * 0.705 : na
+fib382   = not na(pd_range) ? last_sl + pd_range * 0.382 : na
+in_disc  = not na(eq) and close < eq
+in_prem  = not na(eq) and close >= eq
+
+float bs = 0.0
+bs := bs + (trend == "bullish" ? 15.0 : 0.0)
+bs := bs + (bull_choch ? 10.0 : 0.0)
+bs := bs + (bull_bos ? 5.0 : 0.0)
+bs := bs + (in_disc ? 12.0 : 0.0)
+bs := bs + (not na(fib618) and close >= fib382 and close <= fib618 ? 8.0 : 0.0)
+bs := bs + (on_bull_ob ? 12.0 : 0.0)
+bs := bs + (bull_fvg ? 8.0 : 0.0)
+bs := bs + (ssl_sweep ? 5.0 : 0.0)
+bs := bs + (rsi < 40 ? 6.0 : rsi < 50 ? 3.0 : 0.0)
+bs := bs + (macd_h > 0 and macd_h > macd_h[1] ? 5.0 : 0.0)
+bs := bs + (close > ema20 ? 4.0 : 0.0)
+bs := bs + (vol_r > 1.5 and close > open ? 6.0 : vol_r > 1.0 ? 3.0 : 0.0)
+bs := bs + (volume > volume[1] ? 4.0 : 0.0)
+
+float ss = 0.0
+ss := ss + (trend == "bearish" ? 15.0 : 0.0)
+ss := ss + (bear_choch ? 10.0 : 0.0)
+ss := ss + (bear_bos ? 5.0 : 0.0)
+ss := ss + (in_prem ? 12.0 : 0.0)
+ss := ss + (not na(fib618) and close >= fib618 and close <= fib705 ? 8.0 : 0.0)
+ss := ss + (on_bear_ob ? 12.0 : 0.0)
+ss := ss + (bear_fvg ? 8.0 : 0.0)
+ss := ss + (bsl_sweep ? 5.0 : 0.0)
+ss := ss + (rsi > 60 ? 6.0 : rsi > 50 ? 3.0 : 0.0)
+ss := ss + (macd_h < 0 and macd_h < macd_h[1] ? 5.0 : 0.0)
+ss := ss + (close < ema20 ? 4.0 : 0.0)
+ss := ss + (vol_r > 1.5 and close < open ? 6.0 : vol_r > 1.0 ? 3.0 : 0.0)
+ss := ss + (volume > volume[1] ? 4.0 : 0.0)
+
+bull_pct  = math.min(bs, 100.0)
+bear_pct  = math.min(ss, 100.0)
+direction = bull_pct > bear_pct ? "LONG" : bear_pct > bull_pct ? "SHORT" : "NEUTRAL"
+prob      = math.max(bull_pct, bear_pct)
+strength  = prob >= 75 ? "SILNY" : prob >= 55 ? "STREDNI" : "SLABY"
+
+entry    = close
+sl_price = direction == "LONG"  ? entry - atr * i_sl_r : direction == "SHORT" ? entry + atr * i_sl_r : na
+tp1      = direction == "LONG"  ? entry + atr * i_tp1_r : direction == "SHORT" ? entry - atr * i_tp1_r : na
+tp2      = direction == "LONG"  ? entry + atr * i_tp2_r : direction == "SHORT" ? entry - atr * i_tp2_r : na
+tp3      = direction == "LONG"  ? entry + atr * i_tp3_r : direction == "SHORT" ? entry - atr * i_tp3_r : na
+rr1      = not na(tp1) and not na(sl_price) ? math.abs(tp1 - entry) / math.abs(entry - sl_price) : na
+rr2      = not na(tp2) and not na(sl_price) ? math.abs(tp2 - entry) / math.abs(entry - sl_price) : na
+rr3      = not na(tp3) and not na(sl_price) ? math.abs(tp3 - entry) / math.abs(entry - sl_price) : na
+
+daily_move   = close * (hv / 100) / math.sqrt(252)
+expected_up  = close + daily_move * math.sqrt(i_fwd)
+expected_dn  = close - daily_move * math.sqrt(i_fwd)
+exp_move_pct = daily_move * math.sqrt(i_fwd) / close * 100
+
+min_prob  = 55.0
+long_sig  = direction == "LONG"  and bull_pct >= min_prob
+short_sig = direction == "SHORT" and bear_pct >= min_prob
+
+var bool lf = false
+var bool sf = false
+
+if bull_choch or ssl_sweep
+    lf := false
+
+if bear_choch or bsl_sweep
+    sf := false
+
+long_trig  = long_sig  and not lf
+short_trig = short_sig and not sf
+
+if long_trig
+    lf := true
+
+if short_trig
+    sf := true
+
+if i_show_tgt and (long_trig or short_trig) and not na(sl_price)
+    fwd = i_fwd
+    box.new(bar_index, entry, bar_index + fwd, sl_price, bgcolor=color.new(#ff4b4b, 93), border_color=color.na)
+    line.new(bar_index, sl_price, bar_index + fwd, sl_price, color=#ff4b4b, width=1, style=line.style_dashed)
+    label.new(bar_index + fwd, sl_price, "SL $" + str.tostring(sl_price, "#.##"), style=label.style_label_left, color=color.new(#ff4b4b, 60), textcolor=color.white, size=size.small)
+    if not na(tp1)
+        line.new(bar_index, tp1, bar_index + fwd, tp1, color=color.new(#00d4aa, 60), width=1, style=line.style_dotted)
+        label.new(bar_index + fwd, tp1, "TP1 $" + str.tostring(tp1, "#.##") + " 1:" + str.tostring(rr1, "#.1"), style=label.style_label_left, color=color.new(#00d4aa, 70), textcolor=color.white, size=size.small)
+    if not na(tp2)
+        line.new(bar_index, tp2, bar_index + fwd, tp2, color=color.new(#00d4aa, 40), width=2, style=line.style_dashed)
+        label.new(bar_index + fwd, tp2, "TP2 $" + str.tostring(tp2, "#.##") + " 1:" + str.tostring(rr2, "#.1"), style=label.style_label_left, color=color.new(#00d4aa, 50), textcolor=color.white, size=size.small)
+    if not na(tp3)
+        line.new(bar_index, tp3, bar_index + fwd, tp3, color=#00d4aa, width=2)
+        label.new(bar_index + fwd, tp3, "TP3 $" + str.tostring(tp3, "#.##") + " 1:" + str.tostring(rr3, "#.1"), style=label.style_label_left, color=#00d4aa, textcolor=color.white, size=size.normal)
+    box.new(bar_index, tp3, bar_index + fwd, tp1, bgcolor=color.new(#00d4aa, 95), border_color=color.na)
+
+if i_show_pred and barstate.islast and not na(expected_up)
+    box.new(bar_index, expected_up, bar_index + i_fwd, expected_dn, bgcolor=color.new(#9b59b6, 95), border_color=color.new(#9b59b6, 60), border_style=line.style_dotted)
+    label.new(bar_index + int(math.floor(i_fwd / 2)), expected_up, "+/-" + str.tostring(exp_move_pct, "#.1") + "%", style=label.style_label_down, color=color.new(#9b59b6, 50), textcolor=color.white, size=size.tiny)
+
+plotshape(long_trig,  location=location.belowbar, style=shape.triangleup,   size=size.large, color=#00d4aa, title="LONG")
+plotshape(short_trig, location=location.abovebar, style=shape.triangledown, size=size.large, color=#ff4b4b, title="SHORT")
+
+if long_trig
+    label.new(bar_index, low - atr * 2.0, "LONG\n" + str.tostring(bull_pct, "#.0") + "% " + strength + "\nEntry $" + str.tostring(entry, "#.##") + "\nSL $" + str.tostring(sl_price, "#.##") + "\nTP1 $" + str.tostring(tp1, "#.##") + "\nTP2 $" + str.tostring(tp2, "#.##") + "\nTP3 $" + str.tostring(tp3, "#.##"), style=label.style_label_up, color=#00d4aa, textcolor=color.white, size=size.normal)
+
+if short_trig
+    label.new(bar_index, high + atr * 2.0, "SHORT\n" + str.tostring(bear_pct, "#.0") + "% " + strength + "\nEntry $" + str.tostring(entry, "#.##") + "\nSL $" + str.tostring(sl_price, "#.##") + "\nTP1 $" + str.tostring(tp1, "#.##") + "\nTP2 $" + str.tostring(tp2, "#.##") + "\nTP3 $" + str.tostring(tp3, "#.##"), style=label.style_label_down, color=#ff4b4b, textcolor=color.white, size=size.normal)
+
+plot(ema20,  "EMA 20",  color.new(#00d4aa, 60), 1)
+plot(ema50,  "EMA 50",  color.new(#ffd700, 60), 1)
+plot(ema200, "EMA 200", color.new(#ff4b4b, 50), 2)
+
+if barstate.islast
+    var table t = table.new(position.top_right, 3, 22, bgcolor=color.new(#070b14, 5), border_color=color.new(#1e3050, 80), border_width=1, frame_color=#1e3050, frame_width=2)
+    dir_col = direction == "LONG" ? #00d4aa : direction == "SHORT" ? #ff4b4b : #ffd700
+
+    table.cell(t, 0, 0, "SMC OUTCOME", text_color=#ffd700, text_size=size.normal, bgcolor=color.new(#0d1526, 5), text_halign=text.align_center)
+    table.merge_cells(t, 0, 0, 2, 0)
+
+    table.cell(t, 0, 1, "Smer", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 1, direction == "LONG" ? "LONG" : direction == "SHORT" ? "SHORT" : "NEUTRAL", text_color=dir_col, text_size=size.large, text_halign=text.align_center)
+    table.cell(t, 2, 1, "", bgcolor=color.new(dir_col, 65))
+
+    table.cell(t, 0, 2, "Pravdepodobnost", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 2, str.tostring(prob, "#.0") + "%", text_color=prob >= 70 ? #00d4aa : prob >= 55 ? #ffd700 : #ff4b4b, text_size=size.large, text_halign=text.align_center)
+    table.cell(t, 2, 2, strength, text_color=dir_col, text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 3, "Bull skore", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 3, str.tostring(bull_pct, "#.0") + "%", text_color=bull_pct > bear_pct ? #00d4aa : #555555, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 3, "", bgcolor=color.new(#00d4aa, 100 - int(math.round(bull_pct))))
+
+    table.cell(t, 0, 4, "Bear skore", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 4, str.tostring(bear_pct, "#.0") + "%", text_color=bear_pct > bull_pct ? #ff4b4b : #555555, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 4, "", bgcolor=color.new(#ff4b4b, 100 - int(math.round(bear_pct))))
+
+    table.cell(t, 0, 5, "--- Targets ---", text_color=color.new(#555, 0), text_size=size.tiny, text_halign=text.align_center)
+    table.merge_cells(t, 0, 5, 2, 5)
+
+    table.cell(t, 0, 6, "Entry", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 6, "$" + str.tostring(entry, "#.##"), text_color=#ffffff, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 6, "NOW", text_color=color.new(#aaa, 0), text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 7, "Stop Loss", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 7, not na(sl_price) ? "$" + str.tostring(sl_price, "#.##") : "---", text_color=#ff4b4b, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 7, not na(sl_price) ? str.tostring(math.abs(entry - sl_price) / entry * 100, "#.2") + "%" : "---", text_color=color.new(#ff4b4b, 30), text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 8, "TP1", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 8, not na(tp1) ? "$" + str.tostring(tp1, "#.##") : "---", text_color=color.new(#00d4aa, 30), text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 8, not na(rr1) ? "1:" + str.tostring(rr1, "#.1") : "---", text_color=color.new(#00d4aa, 30), text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 9, "TP2", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 9, not na(tp2) ? "$" + str.tostring(tp2, "#.##") : "---", text_color=color.new(#00d4aa, 15), text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 9, not na(rr2) ? "1:" + str.tostring(rr2, "#.1") : "---", text_color=color.new(#00d4aa, 15), text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 10, "TP3", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 10, not na(tp3) ? "$" + str.tostring(tp3, "#.##") : "---", text_color=#00d4aa, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 10, not na(rr3) ? "1:" + str.tostring(rr3, "#.1") : "---", text_color=#00d4aa, text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 11, "--- Analyza ---", text_color=color.new(#555, 0), text_size=size.tiny, text_halign=text.align_center)
+    table.merge_cells(t, 0, 11, 2, 11)
+
+    t_col = trend == "bullish" ? #00d4aa : trend == "bearish" ? #ff4b4b : #888888
+    table.cell(t, 0, 12, "Trend", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 12, trend == "bullish" ? "BULLISH" : trend == "bearish" ? "BEARISH" : "NEUTRAL", text_color=t_col, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 12, str.tostring(trend_bars) + " svicek", text_color=color.new(t_col, 30), text_size=size.tiny, text_halign=text.align_center)
+
+    z_col = in_prem ? #ff4b4b : in_disc ? #00d4aa : #888888
+    table.cell(t, 0, 13, "Zona", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 13, in_prem ? "PREMIUM" : in_disc ? "DISCOUNT" : "EQ", text_color=z_col, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 13, "", bgcolor=color.new(z_col, 70))
+
+    rsi_c = rsi < 30 ? #00d4aa : rsi > 70 ? #ff4b4b : #ffd700
+    table.cell(t, 0, 14, "RSI", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 14, str.tostring(math.round(rsi)), text_color=rsi_c, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 14, rsi < 30 ? "Oversold" : rsi > 70 ? "Overbought" : "Neutral", text_color=rsi_c, text_size=size.tiny, text_halign=text.align_center)
+
+    hv_c = hv > 40 ? #ff4b4b : hv > 20 ? #ffd700 : #00d4aa
+    table.cell(t, 0, 15, "Volatilita", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 15, str.tostring(hv, "#.1") + "%", text_color=hv_c, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 15, hv > 40 ? "Vysoka" : hv > 20 ? "Stredni" : "Nizka", text_color=hv_c, text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 16, "Exp Move", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 16, "+/-" + str.tostring(exp_move_pct, "#.1") + "%", text_color=#9b59b6, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 16, "+/-$" + str.tostring(daily_move * math.sqrt(i_fwd), "#.##"), text_color=color.new(#9b59b6, 30), text_size=size.tiny, text_halign=text.align_center)
+
+    v_c = vol_r > 1.5 ? #00d4aa : vol_r < 0.7 ? #ff4b4b : #888888
+    table.cell(t, 0, 17, "Volume", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 17, str.tostring(vol_r, "#.##") + "x avg", text_color=v_c, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 17, vol_r > 1.5 ? "HIGH" : vol_r < 0.7 ? "LOW" : "AVG", text_color=v_c, text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 18, "ATR", text_color=color.new(#aaa, 0), text_size=size.small, text_halign=text.align_left)
+    table.cell(t, 1, 18, "$" + str.tostring(atr, "#.##"), text_color=#ffd700, text_size=size.small, text_halign=text.align_center)
+    table.cell(t, 2, 18, str.tostring(atr / close * 100, "#.2") + "%", text_color=color.new(#ffd700, 30), text_size=size.tiny, text_halign=text.align_center)
+
+    table.cell(t, 0, 19, "--- VERDICT ---", text_color=color.new(#555, 0), text_size=size.tiny, text_halign=text.align_center)
+    table.merge_cells(t, 0, 19, 2, 19)
+
+    v_col   = prob >= 70 ? dir_col : prob >= 55 ? #ffd700 : #555555
+    verdict = direction == "LONG"  and prob >= 70 ? "VSTOUPIT LONG"  :
+              direction == "SHORT" and prob >= 70 ? "VSTOUPIT SHORT" :
+              direction == "LONG"  and prob >= 55 ? "SLEDOVAT LONG"  :
+              direction == "SHORT" and prob >= 55 ? "SLEDOVAT SHORT" :
+                                                    "CEKAT NA SETUP"
+
+    table.cell(t, 0, 20, verdict, text_color=v_col, text_size=size.normal, text_halign=text.align_center, bgcolor=color.new(v_col, 85))
+    table.merge_cells(t, 0, 20, 2, 20)
+
+    table.cell(t, 0, 21, "Pouze vzdelavaci ucely", text_color=color.new(#444, 0), text_size=size.tiny, text_halign=text.align_center)
+    table.merge_cells(t, 0, 21, 2, 21)
+
+alertcondition(long_trig,  title="LONG Signal",  message="LONG {{ticker}} @ {{close}}")
+alertcondition(short_trig, title="SHORT Signal", message="SHORT {{ticker}} @ {{close}}")
+alertcondition(prob >= 75 and (long_trig or short_trig), title="Silny signal 75%+", message="SILNY {{ticker}} @ {{close}}")
